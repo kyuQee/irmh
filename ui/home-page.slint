@@ -1,0 +1,120 @@
+import { Theme } from "theme.slint";
+import { Instance } from "types.slint";
+import { GlassPanel, Cross, Dial, Chip, PrimaryButton, IconButton, Datum, InstanceCard, NewCard } from "components.slint";
+
+export component HomePage inherits VerticalLayout {
+    in property <[Instance]> instances;
+    in-out property <int> selected;
+
+    callback launch(int);
+    callback open-folder(int);
+    callback edit-instance(int);
+    callback new-instance();
+
+    property <Instance> current: root.instances[root.selected];
+
+    spacing: Theme.gap;
+
+    // ── hero ──
+    GlassPanel {
+        vertical-stretch: 1;
+        clip: true;
+
+        Dial {
+            width: 380px;
+            height: 380px;
+            x: parent.width - self.width - 56px;
+            y: (parent.height - self.height) / 2;
+        }
+
+        Cross { x: 14px; y: 14px; }
+        Cross { x: parent.width - 25px; y: 14px; }
+        Cross { x: 14px; y: parent.height - 25px; }
+        Cross { x: parent.width - 25px; y: parent.height - 25px; }
+
+        VerticalLayout {
+            padding: 40px;
+            spacing: 20px;
+
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+                Chip { glyph: "\u{e53b}"; text: root.current.version; } // layers
+                Chip { glyph: "\u{e869}"; text: root.current.loader; }  // build
+                Chip { glyph: "\u{e87b}"; text: root.current.mods + " mods"; } // extension
+            }
+
+            Rectangle { vertical-stretch: 1; }
+
+            Text {
+                text: root.current.name;
+                font-size: 72px;
+                font-weight: 800;
+                letter-spacing: -1px;
+                color: Theme.text;
+                overflow: elide;
+            }
+
+            Text {
+                text: root.current.description;
+                font-size: 14px;
+                color: Theme.text-dim;
+                wrap: word-wrap;
+                max-width: 520px;
+            }
+
+            HorizontalLayout {
+                spacing: 12px;
+                alignment: start;
+                padding-top: 8px;
+                PrimaryButton { glyph: "\u{e037}"; text: "Play"; clicked => { root.launch(root.selected); } } // play_arrow
+                IconButton { glyph: "\u{e2c8}"; clicked => { root.open-folder(root.selected); } }              // folder_open
+                IconButton { glyph: "\u{e429}"; clicked => { root.edit-instance(root.selected); } }            // tune
+            }
+
+            Rectangle { height: 1px; background: Theme.hair; }
+
+            HorizontalLayout {
+                Datum { first: true; horizontal-stretch: 1; label: "Playtime"; value: root.current.playtime; }
+                Rectangle { width: 1px; background: Theme.hair; }
+                Datum { horizontal-stretch: 1; label: "Last played"; value: root.current.played; }
+                Rectangle { width: 1px; background: Theme.hair; }
+                Datum { horizontal-stretch: 1; label: "Memory"; value: root.current.memory; }
+                Rectangle { width: 1px; background: Theme.hair; }
+                Datum { horizontal-stretch: 1; label: "Java"; value: root.current.java; }
+            }
+        }
+    }
+
+    // ── instance strip ──
+    VerticalLayout {
+        height: 190px;
+        spacing: 12px;
+
+        Text {
+            text: "Instances";
+            font-size: 13px;
+            color: Theme.text-dim;
+        }
+
+        Flickable {
+            viewport-width: (root.instances.length + 1) * 228px;
+            viewport-height: self.height;
+
+            HorizontalLayout {
+                spacing: 16px;
+                alignment: start;
+
+                for inst[i] in root.instances: InstanceCard {
+                    name: inst.name;
+                    version: inst.version;
+                    loader: inst.loader;
+                    played: inst.played;
+                    selected: i == root.selected;
+                    clicked => { root.selected = i; }
+                }
+                NewCard { clicked => { root.new-instance(); } }
+            }
+        }
+    }
+}

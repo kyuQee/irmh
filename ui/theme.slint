@@ -1,0 +1,35 @@
+// Material Icons *Outlined* font — see download command
+import "./assets/fonts/MaterialIconsOutlined-Regular.otf";
+
+export global Theme {
+    // base
+    out property <color> bg: #0a0a0a;
+
+    // glass (white at low alpha over black = frosted look, no blur needed)
+    out property <color> glass-top: #ffffff18;
+    out property <color> glass-bottom: #ffffff05;
+    out property <color> glass-border: #ffffff1f;
+    out property <color> glass-border-hi: #ffffff52;
+    out property <color> hair: #ffffff14;
+
+    // type
+    out property <color> text: #ffffff;
+    out property <color> text-dim: #ffffffa3;
+    out property <color> text-mute: #ffffff5c;
+
+    // shape + rhythm
+    out property <length> radius: 8px;
+    out property <length> pad: 24px;
+    out property <length> gap: 16px;
+    out property <duration> fast: 140ms;
+}
+
+export component Icon inherits Text {
+    in property <string> glyph;
+    in property <length> size: 20px;
+    text: glyph;
+    font-family: "Material Icons Outlined";
+    font-size: size;
+    horizontal-alignment: center;
+    vertical-alignment: center;
+}

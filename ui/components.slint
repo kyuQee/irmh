@@ -1,0 +1,377 @@
+import { Theme, Icon } from "theme.slint";
+
+// ───────────── surfaces ─────────────
+export component GlassPanel inherits Rectangle {
+    in property <color> tint: Theme.glass-top;
+    in property <color> edge: Theme.glass-border;
+
+    background: @linear-gradient(160deg, root.tint 0%, Theme.glass-bottom 100%);
+    border-width: 1px;
+    border-color: root.edge;
+    border-radius: Theme.radius;
+
+    // top-edge sheen, the "glass" tell
+    Rectangle {
+        x: 16px;
+        y: 0px;
+        width: parent.width - 32px;
+        height: 1px;
+        background: @linear-gradient(90deg, #ffffff00 0%, #ffffff59 50%, #ffffff00 100%);
+    }
+
+    @children
+}
+
+// small registration mark
+export component Cross inherits Rectangle {
+    in property <color> tone: #ffffff33;
+    width: 11px;
+    height: 11px;
+    Rectangle { x: 0; y: 5px; width: 11px; height: 1px; background: root.tone; }
+    Rectangle { x: 5px; y: 0; width: 1px; height: 11px; background: root.tone; }
+}
+
+// concentric technical dial used as hero art
+export component Dial inherits Rectangle {
+    in property <color> tone: #ffffff1a;
+
+    Rectangle { y: root.height / 2; width: root.width; height: 1px; background: root.tone; }
+    Rectangle { x: root.width / 2; width: 1px; height: root.height; background: root.tone; }
+
+    for d in [1.0, 0.74, 0.46, 0.2]: Rectangle {
+        width: root.width * d;
+        height: self.width;
+        x: (root.width - self.width) / 2;
+        y: (root.height - self.height) / 2;
+        border-width: 1px;
+        border-radius: self.width / 2;
+        border-color: root.tone;
+    }
+
+    // markers riding the rings
+    Rectangle {
+        width: 7px;
+        height: 7px;
+        border-radius: 1px;
+        background: white;
+        x: root.width / 2 - 3.5px;
+        y: (root.height - root.height * 0.74) / 2 - 3.5px;
+    }
+    Rectangle {
+        width: 5px;
+        height: 5px;
+        border-width: 1px;
+        border-color: white;
+        x: root.width / 2 + root.width * 0.23 - 2.5px;
+        y: root.height / 2 - 2.5px;
+    }
+}
+
+// ───────────── navigation ─────────────
+export component NavButton inherits Rectangle {
+    in property <string> glyph;
+    in property <bool> active;
+    callback clicked;
+
+    width: 48px;
+    height: 48px;
+    border-radius: 6px;
+    border-width: 1px;
+    border-color: root.active ? Theme.glass-border-hi : ta.has-hover ? Theme.glass-border : transparent;
+    background: root.active ? #ffffff1f : ta.has-hover ? #ffffff0d : transparent;
+    animate background, border-color { duration: Theme.fast; }
+
+    Icon {
+        width: parent.width;
+        height: parent.height;
+        glyph: root.glyph;
+        size: 24px;
+        color: root.active || ta.has-hover ? Theme.text : Theme.text-dim;
+    }
+
+    ta := TouchArea { clicked => { root.clicked(); } }
+}
+
+// ───────────── top bar ─────────────
+export component SearchField inherits Rectangle {
+    in-out property <string> text <=> input.text;
+    callback edited(string);
+
+    width: 320px;
+    height: 44px;
+    border-radius: 6px;
+    border-width: 1px;
+    border-color: input.has-focus ? Theme.glass-border-hi : Theme.glass-border;
+    background: #ffffff0a;
+    animate border-color { duration: Theme.fast; }
+
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 14px;
+        spacing: 10px;
+
+        Icon {
+            width: 20px;
+            glyph: "\u{e8b6}"; // search
+            size: 20px;
+            color: Theme.text-mute;
+        }
+        Rectangle {
+            input := TextInput {
+                width: parent.width;
+                height: parent.height;
+                font-size: 14px;
+                color: Theme.text;
+                vertical-alignment: center;
+                edited => { root.edited(self.text); }
+            }
+            if input.text == "": Text {
+                height: parent.height;
+                text: "Search instances";
+                font-size: 14px;
+                color: Theme.text-mute;
+                vertical-alignment: center;
+            }
+        }
+    }
+}
+
+export component AccountChip inherits Rectangle {
+    in property <string> name;
+    callback clicked;
+
+    height: 44px;
+    width: inner.preferred-width;
+    border-radius: 6px;
+    border-width: 1px;
+    border-color: ta.has-hover ? Theme.glass-border-hi : Theme.glass-border;
+    background: #ffffff0a;
+    animate border-color { duration: Theme.fast; }
+
+    inner := HorizontalLayout {
+        padding: 5px;
+        padding-right: 12px;
+        spacing: 10px;
+
+        Rectangle {
+            width: 32px;
+            border-radius: 4px;
+            background: #ffffff1f;
+            Icon {
+                width: parent.width;
+                height: parent.height;
+                glyph: "\u{e7fd}"; // person
+                size: 20px;
+                color: Theme.text;
+            }
+        }
+        Text {
+            text: root.name;
+            font-size: 14px;
+            color: Theme.text;
+            vertical-alignment: center;
+        }
+        Icon {
+            width: 20px;
+            glyph: "\u{e5cf}"; // expand_more
+            size: 20px;
+            color: Theme.text-dim;
+        }
+    }
+
+    ta := TouchArea { clicked => { root.clicked(); } }
+}
+
+// ───────────── hero bits ─────────────
+export component Chip inherits Rectangle {
+    in property <string> text;
+    in property <string> glyph;
+
+    height: 30px;
+    width: row.preferred-width;
+    border-radius: 4px;
+    border-width: 1px;
+    border-color: Theme.glass-border;
+    background: #ffffff0d;
+
+    row := HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 12px;
+        spacing: 6px;
+
+        if root.glyph != "": Icon {
+            width: 16px;
+            glyph: root.glyph;
+            size: 16px;
+            color: Theme.text-dim;
+        }
+        Text {
+            text: root.text;
+            font-size: 12px;
+            color: Theme.text-dim;
+            vertical-alignment: center;
+        }
+    }
+}
+
+export component PrimaryButton inherits Rectangle {
+    in property <string> text;
+    in property <string> glyph;
+    callback clicked;
+
+    height: 52px;
+    width: inner.preferred-width;
+    border-radius: 6px;
+    background: ta.pressed ? #b5b5b5 : ta.has-hover ? #ececec : #ffffff;
+    animate background { duration: Theme.fast; }
+
+    inner := HorizontalLayout {
+        padding-left: 20px;
+        padding-right: 28px;
+        spacing: 8px;
+
+        Icon {
+            width: 24px;
+            glyph: root.glyph;
+            size: 24px;
+            color: #0a0a0a;
+        }
+        Text {
+            text: root.text;
+            font-size: 15px;
+            font-weight: 700;
+            letter-spacing: 1.5px;
+            color: #0a0a0a;
+            vertical-alignment: center;
+        }
+    }
+
+    ta := TouchArea { clicked => { root.clicked(); } }
+}
+
+export component IconButton inherits Rectangle {
+    in property <string> glyph;
+    callback clicked;
+
+    width: 52px;
+    height: 52px;
+    border-radius: 6px;
+    border-width: 1px;
+    border-color: ta.has-hover ? Theme.glass-border-hi : Theme.glass-border;
+    background: ta.pressed ? #ffffff1f : ta.has-hover ? #ffffff12 : #ffffff0a;
+    animate background, border-color { duration: Theme.fast; }
+
+    Icon {
+        width: parent.width;
+        height: parent.height;
+        glyph: root.glyph;
+        size: 24px;
+        color: Theme.text;
+    }
+
+    ta := TouchArea { clicked => { root.clicked(); } }
+}
+
+export component Datum inherits VerticalLayout {
+    in property <string> label;
+    in property <string> value;
+    in property <bool> first: false;
+
+    padding-left: root.first ? 0px : 28px;
+    spacing: 6px;
+
+    Text { text: root.label; font-size: 12px; color: Theme.text-mute; }
+    Text { text: root.value; font-size: 16px; font-weight: 600; color: Theme.text; overflow: elide; }
+}
+
+// ───────────── instance cards ─────────────
+export component InstanceCard inherits Rectangle {
+    in property <string> name;
+    in property <string> version;
+    in property <string> loader;
+    in property <string> played;
+    in property <bool> selected;
+    callback clicked;
+
+    property <color> top: root.selected ? #ffffff28 : ta.has-hover ? #ffffff16 : #ffffff0f;
+
+    width: 212px;
+    height: 150px;
+    border-radius: Theme.radius;
+    border-width: 1px;
+    border-color: root.selected ? Theme.glass-border-hi : ta.has-hover ? #ffffff33 : Theme.glass-border;
+    background: @linear-gradient(160deg, root.top 0%, #ffffff05 100%);
+    animate border-color { duration: Theme.fast; }
+
+    VerticalLayout {
+        padding: 18px;
+        spacing: 4px;
+
+        HorizontalLayout {
+            Rectangle {
+                width: 38px;
+                height: 38px;
+                border-radius: 4px;
+                border-width: 1px;
+                border-color: Theme.glass-border;
+                background: #ffffff0a;
+                Icon {
+                    width: parent.width;
+                    height: parent.height;
+                    glyph: "\u{e1a1}"; // inventory_2
+                    size: 20px;
+                    color: Theme.text;
+                }
+            }
+            Rectangle { horizontal-stretch: 1; }
+            VerticalLayout {
+                alignment: start;
+                padding-top: 4px;
+                Rectangle {
+                    width: 7px;
+                    height: 7px;
+                    border-radius: 1px;
+                    background: root.selected ? white : transparent;
+                }
+            }
+        }
+
+        Rectangle { vertical-stretch: 1; }
+
+        Text { text: root.name; font-size: 16px; font-weight: 600; color: Theme.text; overflow: elide; }
+        Text { text: root.loader + "  " + root.version; font-size: 12px; color: Theme.text-dim; }
+        Text { text: root.played; font-size: 11px; color: Theme.text-mute; }
+    }
+
+    ta := TouchArea { clicked => { root.clicked(); } }
+}
+
+export component NewCard inherits Rectangle {
+    callback clicked;
+
+    width: 212px;
+    height: 150px;
+    border-radius: Theme.radius;
+    border-width: 1px;
+    border-color: ta.has-hover ? Theme.glass-border-hi : Theme.glass-border;
+    background: ta.has-hover ? #ffffff0f : #ffffff06;
+    animate background, border-color { duration: Theme.fast; }
+
+    VerticalLayout {
+        alignment: center;
+        spacing: 8px;
+        Icon {
+            glyph: "\u{e145}"; // add
+            size: 28px;
+            color: ta.has-hover ? Theme.text : Theme.text-dim;
+        }
+        Text {
+            text: "New instance";
+            font-size: 13px;
+            color: ta.has-hover ? Theme.text : Theme.text-dim;
+            horizontal-alignment: center;
+        }
+    }
+
+    ta := TouchArea { clicked => { root.clicked(); } }
+}

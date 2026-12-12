@@ -1,0 +1,23 @@
+name: CI Build
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+
+jobs:
+  build-cli-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build libcurl4-openssl-dev nlohmann-json3-dev
+
+      - name: Configure & Build CLI
+        run: |
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DIRMH_BUILD_CLI=ON -DIRMH_BUILD_GUI=OFF
+          cmake --build build --target irmh-cli

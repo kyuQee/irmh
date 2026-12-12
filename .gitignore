@@ -1,0 +1,18 @@
+# Build directories
+build/
+cmake-build-*/
+out/
+
+# IDE
+.idea/
+.vscode/
+*.user
+
+# IRMH runtime data & helper scripts
+irmh_data/
+**/irmh_data/
+**/.irmh-backup-*/
+src/snapshot.txt
+src/snapshot.zsh
+src/update*.zsh
+reset_git.zsh

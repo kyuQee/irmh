@@ -1,0 +1,107 @@
+import { Theme, Icon } from "theme.slint";
+import { Instance } from "types.slint";
+import { GlassPanel, NavButton, SearchField, AccountChip } from "components.slint";
+import { HomePage } from "home-page.slint";
+
+export { Instance }
+
+export component MainWindow inherits Window {
+    title: "IRMH";
+    background: Theme.bg;
+//    min-width: 1100px;
+//    min-height: 680px;
+//    preferred-width: 1280px;
+//    preferred-height: 800px;
+
+    in-out property <[Instance]> instances: [
+        { name: "Survival", version: "1.21.4", loader: "Fabric", java: "Java 21", memory: "6 GB", mods: "84", playtime: "126 h", played: "Today", description: "Long-running world with performance mods and a few quality of life additions." },
+        { name: "Create", version: "1.18.2", loader: "Forge", java: "Java 17", memory: "8 GB", mods: "212", playtime: "48 h", played: "3 days ago", description: "Heavy modpack built around automation and contraptions." },
+        { name: "Vanilla", version: "1.21.4", loader: "None", java: "Java 21", memory: "4 GB", mods: "0", playtime: "12 h", played: "Last week", description: "Clean install with no modifications." },
+        { name: "Snapshot", version: "25w14a", loader: "None", java: "Java 21", memory: "4 GB", mods: "0", playtime: "0 h", played: "Never", description: "Testing ground for upcoming releases." },
+    ];
+    in-out property <int> selected: 0;
+    in-out property <int> page: 0;
+    in property <string> username: "Steve";
+
+    callback launch(int);
+    callback open-folder(int);
+    callback edit-instance(int);
+    callback new-instance();
+    callback navigate(int);
+    callback search(string);
+    callback open-account();
+
+    // soft white glow along the bottom — the monochrome answer to a colored light leak
+    Rectangle {
+        width: 1000px;
+        height: 1000px;
+        x: (root.width - self.width) / 2;
+        y: root.height - 420px;
+        background: @radial-gradient(circle, #ffffff2b 0%, #ffffff00 70%);
+    }
+
+    HorizontalLayout {
+        padding: 20px;
+        spacing: 16px;
+
+        // ── sidebar ──
+        GlassPanel {
+            width: 76px;
+
+            VerticalLayout {
+                padding: 14px;
+                spacing: 10px;
+
+                // monogram
+                Rectangle {
+                    width: 48px;
+                    height: 48px;
+                    border-radius: 6px;
+                    border-width: 1px;
+                    border-color: #ffffffcc;
+                    Text {
+                        text: "IRMH";
+                        font-size: 11px;
+                        font-weight: 800;
+                        letter-spacing: 1px;
+                        color: Theme.text;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+
+                Rectangle { height: 14px; }
+
+                NavButton { glyph: "\u{e88a}"; active: root.page == 0; clicked => { root.page = 0; root.navigate(0); } } // home
+                NavButton { glyph: "\u{e1a1}"; active: root.page == 1; clicked => { root.page = 1; root.navigate(1); } } // inventory_2
+                NavButton { glyph: "\u{e87b}"; active: root.page == 2; clicked => { root.page = 2; root.navigate(2); } } // extension
+                NavButton { glyph: "\u{e7fd}"; active: root.page == 3; clicked => { root.page = 3; root.navigate(3); } } // person
+
+                Rectangle { vertical-stretch: 1; }
+
+                NavButton { glyph: "\u{e8b8}"; active: root.page == 4; clicked => { root.page = 4; root.navigate(4); } } // settings
+            }
+        }
+
+        // ── content ──
+        VerticalLayout {
+            spacing: Theme.gap;
+
+            HorizontalLayout {
+                height: 44px;
+                SearchField { edited(t) => { root.search(t); } }
+                Rectangle { horizontal-stretch: 1; }
+                AccountChip { name: root.username; clicked => { root.open-account(); } }
+            }
+
+            HomePage {
+                instances: root.instances;
+                selected <=> root.selected;
+                launch(i) => { root.launch(i); }
+                open-folder(i) => { root.open-folder(i); }
+                edit-instance(i) => { root.edit-instance(i); }
+                new-instance => { root.new-instance(); }
+            }
+        }
+    }
+}

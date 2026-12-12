@@ -1,0 +1,54 @@
+name: Release IRMH Launcher
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build-cli:
+    name: Build CLI (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        include:
+          - os: ubuntu-latest
+            artifact_name: irmh-cli-linux-x64.tar.gz
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build libcurl4-openssl-dev nlohmann-json3-dev
+
+      - name: Build irmh-cli
+        run: |
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DIRMH_BUILD_CLI=ON -DIRMH_BUILD_GUI=OFF
+          cmake --build build --target irmh-cli
+
+      - name: Package CLI
+        run: |
+          mkdir -p dist
+          cp build/irmh-cli dist/irmh
+          tar -czf ${{ matrix.artifact_name }} -C dist irmh
+
+      - name: Upload Release Asset
+        uses: softprops/action-gh-release@v2
+        with:
+          files: ${{ matrix.artifact_name }}
+
+  # Uncomment once you wire up src/main_gui.cpp + Slint in CMakeLists.txt:
+  # build-gui:
+  #   name: Build Slint GUI (ubuntu-latest)
+  #   runs-on: ubuntu-latest
+  #   steps:
+  #     - uses: actions/checkout@v4
+  #     - name: Build irmh-gui
+  #       run: |
+  #         cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DIRMH_BUILD_CLI=OFF -DIRMH_BUILD_GUI=ON
+  #         cmake --build build --target irmh-gui
