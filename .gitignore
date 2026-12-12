@@ -12,7 +12,5 @@ out/
 irmh_data/
 **/irmh_data/
 **/.irmh-backup-*/
-src/snapshot.txt
-src/snapshot.zsh
-src/update*.zsh
-reset_git.zsh
+snapshot.zsh
+update.zsh

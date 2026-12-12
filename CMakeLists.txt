@@ -5,13 +5,22 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-option(IRMH_BUILD_CLI "Build IRMH CLI executable" ON)
-option(IRMH_BUILD_GUI "Build IRMH Slint GUI executable" OFF)
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+    set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
+endif()
+
+option(IRMH_BUILD_CLI "Build the CLI-only IRMH executable (irmh-cli)" ON)
+option(IRMH_BUILD_GUI "Build the GUI IRMH executable (irmh)" ON)
+
+if(NOT IRMH_BUILD_CLI AND NOT IRMH_BUILD_GUI)
+    message(FATAL_ERROR "At least one of IRMH_BUILD_CLI or IRMH_BUILD_GUI must be enabled.")
+endif()
 
 # ==========================================
-# Dependencies
+# Core Dependencies
 # ==========================================
 
+find_package(Threads REQUIRED)
 find_package(CURL REQUIRED)
 
 find_package(nlohmann_json QUIET)
@@ -20,20 +29,34 @@ if(NOT nlohmann_json_FOUND)
     FetchContent_Declare(
             json
             URL https://github.com/nlohmann/json/releases/download/v3.12.0/json.tar.xz
+            DOWNLOAD_EXTRACT_TIMESTAMP TRUE
     )
     FetchContent_MakeAvailable(json)
 endif()
 set(IRMH_JSON_TARGET nlohmann_json::nlohmann_json)
 
+# ==========================================
+# GUI-Only Dependencies
+# ==========================================
+
 if(IRMH_BUILD_GUI)
-    include(FetchContent)
-    FetchContent_Declare(
-            Slint
-            GIT_REPOSITORY https://github.com/slint-ui/slint.git
-            GIT_TAG release/1
-            SOURCE_SUBDIR api/cpp
-    )
-    FetchContent_MakeAvailable(Slint)
+    find_package(Slint QUIET)
+    if(NOT Slint_FOUND)
+        find_program(CARGO_EXECUTABLE cargo)
+        if(NOT CARGO_EXECUTABLE)
+            message(FATAL_ERROR "Rust/Cargo is required to build Slint. Install via https://rustup.rs and ensure ~/.cargo/bin is in PATH.")
+        endif()
+
+        include(FetchContent)
+        FetchContent_Declare(
+                Slint
+                GIT_REPOSITORY https://github.com/slint-ui/slint.git
+                GIT_TAG release/1
+                GIT_SHALLOW TRUE
+                SOURCE_SUBDIR api/cpp
+        )
+        FetchContent_MakeAvailable(Slint)
+    endif()
 endif()
 
 # ==========================================
@@ -43,10 +66,11 @@ endif()
 add_library(irmh_core STATIC
         src/app/application.h
         src/app/application.cpp
+        src/auth/account_manager.h
+        src/auth/account_manager.cpp
         src/cli/cli_handler.h
         src/cli/cli_handler.cpp
         src/config/launcher_config.h
-        src/auth/account_manager.cpp
         src/config/launcher_config.cpp
         src/download/download.h
         src/download/download.cpp
@@ -62,7 +86,8 @@ add_library(irmh_core STATIC
         src/minecraft/mod_loader.cpp
         src/modpack/mod_compat_checker.h
         src/modpack/mod_compat_checker.cpp
-    src/modpack/mod_updater.cpp
+        src/modpack/mod_updater.h
+        src/modpack/mod_updater.cpp
         src/modpack/modrinth_client.h
         src/modpack/modrinth_client.cpp
         src/modpack/mrpack_installer.h
@@ -77,24 +102,31 @@ add_library(irmh_core STATIC
 )
 
 target_include_directories(irmh_core PUBLIC src)
-target_link_libraries(irmh_core PUBLIC CURL::libcurl ${IRMH_JSON_TARGET})
+target_link_libraries(irmh_core PUBLIC
+        Threads::Threads
+        CURL::libcurl
+        ${IRMH_JSON_TARGET}
+)
 
 # ==========================================
-# CLI Executable
+# CLI-Only Executable (no IRMH_HAS_GUI, no Slint)
 # ==========================================
 
 if(IRMH_BUILD_CLI)
     add_executable(irmh-cli src/main.cpp)
     target_link_libraries(irmh-cli PRIVATE irmh_core)
-    set_target_properties(irmh-cli PROPERTIES OUTPUT_NAME "irmh")
 endif()
 
 # ==========================================
-# Slint GUI Executable (when ready)
+# GUI Executable (IRMH_HAS_GUI + Slint)
 # ==========================================
 
 if(IRMH_BUILD_GUI)
-    add_executable(irmh-gui src/main_gui.cpp)
-    slint_target_sources(irmh-gui ui/main-window.slint)
-    target_link_libraries(irmh-gui PRIVATE irmh_core Slint::Slint)
+    add_executable(irmh src/main.cpp)
+    slint_target_sources(irmh ui/main-window.slint)
+    target_link_libraries(irmh PRIVATE
+            irmh_core
+            Slint::Slint
+    )
+    target_compile_definitions(irmh PRIVATE IRMH_HAS_GUI)
 endif()

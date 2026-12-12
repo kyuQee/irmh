@@ -1,5 +1,9 @@
 #include "app/application.h"
 
+#ifdef IRMH_HAS_GUI
+#include "main-window.h"
+#endif
+
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -86,8 +90,19 @@ int main(int argc, char* argv[])
 {
     try
     {
+#ifdef IRMH_HAS_GUI
+        if (argc <= 1)
+        {
+            auto ui = MainWindow::create();
+            ui->run();
+            return 0;
+        }
+        if (argc == 2 && std::string(argv[1]) == "--cli")
+            return startInteractiveShellSession(resolveExecutablePath(argv[0]));
+#else
         if (argc <= 1)
             return startInteractiveShellSession(resolveExecutablePath(argv[0]));
+#endif
 
         std::vector<std::string> args;
         args.reserve(static_cast<std::size_t>(argc - 1));

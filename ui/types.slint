@@ -1,11 +1,49 @@
-export struct Instance {
+// Plain data crossing the C++ <-> Slint boundary.
+// Slint turns `mc-version` into `mc_version` in the generated C++ structs.
+
+export struct InstanceItem {
+    id: int,
     name: string,
-    version: string,
-    loader: string,
-    java: string,
-    memory: string,
-    mods: string,
-    playtime: string,
-    played: string,
-    description: string,
+    mc-version: string,
+    loader: string,          // "Fabric", "Forge", "Vanilla"...
+    loader-version: string,
+    running: bool,
+}
+
+export struct ModItem {
+    file-name: string,
+    size: string,            // pre-formatted, e.g. "1.4 MB"
+    enabled: bool,
+}
+
+export struct NewsItem {
+    title: string,
+    subtitle: string,
+    date: string,
+}
+
+// Mirrors GlobalLauncherSettings. `hide-on-launch` <-> hideTerminalOnLaunch.
+export struct LauncherSettings {
+    default-player-name: string,
+    default-max-memory-mb: int,
+    download-worker-count: int,
+    jre-vendor: string,
+    use-color-output: bool,
+    hide-on-launch: bool,
+}
+
+// One generic modal serves all four blocking prompts from the backend.
+// Button 0 is the primary action. The UI answers with (button, option).
+//
+//  onPromptDisableAuthlibMods    buttons: ["Disable and use launcher's", "Keep modpack's"]
+//  onPromptModCompatAction       buttons: ["Disable", "Keep", "Abort"]
+//  onPromptConfirmUpdatePlan     buttons: ["Apply", "Cancel"]
+//  onPromptUpdateConflict        buttons: ["Use selected", "Skip", "Force latest"], selectable: true
+export struct PromptData {
+    visible: bool,
+    title: string,
+    message: string,
+    lines: [string],
+    selectable: bool,
+    buttons: [string],
 }

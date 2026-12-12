@@ -1,0 +1,200 @@
+import { Theme } from "theme.slint";
+import { InstanceItem, ModItem } from "types.slint";
+import { Icon, Panel, SectionTitle, Btn, Toggle } from "components.slint";
+
+component InstanceCard inherits Rectangle {
+    in property <InstanceItem> item;
+    in property <bool> selected;
+    callback clicked();
+    height: 72px;
+    background: root.selected ? #ffffff1a : (ta.has-hover ? #ffffff0f : Theme.surface);
+    border-width: 1px;
+    border-color: root.selected ? Theme.line-strong : Theme.line;
+    Rectangle { x: 0; width: 3px; background: root.selected ? Theme.light : transparent; }
+    Rectangle {
+        x: 16px;
+        y: (root.height - self.height) / 2;
+        width: 40px;
+        height: 40px;
+        background: #ffffff0d;
+        border-width: 1px;
+        border-color: Theme.line;
+        Icon { text: Theme.ic-layers; size: 20px; color: root.selected ? Theme.text : Theme.text-dim; }
+    }
+    VerticalLayout {
+        padding-left: 72px;
+        padding-right: 14px;
+        alignment: center;
+        spacing: 4px;
+        HorizontalLayout {
+            Text { text: root.item.name; font-size: 16px; font-weight: 600; color: Theme.text; horizontal-stretch: 1; overflow: elide; }
+            if root.item.running : Text { text: "Running"; font-size: 12px; color: Theme.light; }
+        }
+        Text {
+            text: root.item.loader + " " + root.item.loader-version + " on " + root.item.mc-version;
+            font-size: 12px;
+            color: Theme.text-dim;
+            overflow: elide;
+        }
+    }
+    ta := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.clicked(); } }
+}
+
+export component InstancesPage inherits Rectangle {
+    in property <[InstanceItem]> instances;
+    in property <[ModItem]> mods;
+    in property <InstanceItem> selected;
+    in property <bool> has-selection;
+    in property <bool> busy;
+    in property <bool> game-running;
+
+    callback select(int);
+    callback create();
+    callback play(int);
+    callback check-mods(int);
+    callback update-mods(int);
+    callback open-folder(int);
+    callback remove(int);
+    callback toggle-mod(int, string, bool);
+
+    property <bool> confirm-remove: false;
+
+    HorizontalLayout {
+        padding-left: Theme.gutter;
+        padding-right: Theme.gutter;
+        padding-bottom: 24px;
+        spacing: 20px;
+
+        VerticalLayout {
+            width: 330px;
+            spacing: 14px;
+            HorizontalLayout {
+                height: 40px;
+                spacing: 10px;
+                Text { text: "Instances"; font-size: 24px; font-weight: 700; color: Theme.text; vertical-alignment: center; horizontal-stretch: 1; }
+                Btn { label: "New"; glyph: Theme.ic-add; solid: true; clicked => { root.create(); } }
+            }
+            if root.instances.length == 0 : Text {
+                text: "Nothing here yet. Create an instance or import a modpack.";
+                font-size: 13px;
+                color: Theme.text-dim;
+                wrap: word-wrap;
+            }
+            Flickable {
+                vertical-stretch: 1;
+                viewport-height: cards.preferred-height;
+                cards := VerticalLayout {
+                    alignment: start;
+                    spacing: 8px;
+                    for it in root.instances : InstanceCard {
+                        item: it;
+                        selected: root.has-selection && root.selected.id == it.id;
+                        clicked => {
+                            root.confirm-remove = false;
+                            root.select(it.id);
+                        }
+                    }
+                }
+            }
+        }
+
+        Panel {
+            horizontal-stretch: 1;
+            cut: 20px;
+
+            if !root.has-selection : VerticalLayout {
+                alignment: center;
+                spacing: 6px;
+                Text { text: "Pick an instance"; font-size: 18px; font-weight: 600; color: Theme.text; horizontal-alignment: center; }
+                Text { text: "Its mods and actions appear here."; font-size: 13px; color: Theme.text-dim; horizontal-alignment: center; }
+            }
+
+            if root.has-selection : VerticalLayout {
+                padding: 28px;
+                padding-top: 30px;
+                spacing: 16px;
+
+                VerticalLayout {
+                    spacing: 2px;
+                    Text { text: root.selected.name; font-size: 30px; font-weight: 700; color: Theme.text; overflow: elide; }
+                    Text {
+                        text: root.selected.loader + " " + root.selected.loader-version + " on Minecraft " + root.selected.mc-version;
+                        font-size: 13px;
+                        color: Theme.text-dim;
+                    }
+                }
+
+                HorizontalLayout {
+                    height: 40px;
+                    spacing: 10px;
+                    Btn {
+                        label: root.selected.running ? "Running" : "Play";
+                        glyph: "play";
+                        solid: true;
+                        enabled: !root.game-running && !root.busy;
+                        clicked => { root.play(root.selected.id); }
+                    }
+                    Btn { label: "Check mods"; glyph: Theme.ic-check; enabled: !root.busy; clicked => { root.check-mods(root.selected.id); } }
+                    Btn { label: "Update mods"; glyph: Theme.ic-download; enabled: !root.busy; clicked => { root.update-mods(root.selected.id); } }
+                    Btn { label: "Folder"; glyph: Theme.ic-folder; clicked => { root.open-folder(root.selected.id); } }
+                    Rectangle { horizontal-stretch: 1; }
+                    Btn {
+                        label: root.confirm-remove ? "Confirm remove" : "Remove";
+                        glyph: Theme.ic-delete;
+                        danger: true;
+                        enabled: !root.busy && !root.selected.running;
+                        clicked => {
+                            if (root.confirm-remove) {
+                                root.confirm-remove = false;
+                                root.remove(root.selected.id);
+                            } else {
+                                root.confirm-remove = true;
+                            }
+                        }
+                    }
+                }
+
+                Rectangle { height: 1px; background: Theme.line; }
+                SectionTitle { text: "Mods (\{root.mods.length})"; }
+
+                if root.mods.length == 0 : Text {
+                    text: "No mods in this instance.";
+                    font-size: 13px;
+                    color: Theme.text-dim;
+                }
+                Flickable {
+                    vertical-stretch: 1;
+                    viewport-height: modlist.preferred-height;
+                    modlist := VerticalLayout {
+                        alignment: start;
+                        for m in root.mods : Rectangle {
+                            height: 44px;
+                            Rectangle { y: parent.height - 1px; height: 1px; background: Theme.line; }
+                            HorizontalLayout {
+                                spacing: 16px;
+                                padding-left: 6px;
+                                padding-right: 6px;
+                                Text {
+                                    text: m.file-name;
+                                    font-size: 14px;
+                                    color: m.enabled ? Theme.text : Theme.text-faint;
+                                    vertical-alignment: center;
+                                    horizontal-stretch: 1;
+                                    overflow: elide;
+                                }
+                                Text { text: m.size; font-size: 12px; color: Theme.text-faint; vertical-alignment: center; }
+                                VerticalLayout {
+                                    alignment: center;
+                                    Toggle {
+                                        checked: m.enabled;
+                                        toggled(on) => { root.toggle-mod(root.selected.id, m.file-name, on); }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,142 @@
+import { Theme } from "theme.slint";
+import { LauncherSettings } from "types.slint";
+import { Panel, SectionTitle, Btn, Toggle, Field, Stepper, Chip, SettingRow } from "components.slint";
+
+export component SettingsPage inherits Rectangle {
+    in-out property <LauncherSettings> settings;
+    in property <[string]> jre-vendors;
+    in property <string> account-name;      // "" when signed out
+    in property <bool> busy;
+
+    callback save(LauncherSettings);
+    callback set-offline-account(string);
+    callback logout();
+
+    property <string> offline-name;
+
+    VerticalLayout {
+        padding-left: Theme.gutter;
+        padding-right: Theme.gutter;
+        padding-bottom: 24px;
+        spacing: 14px;
+
+        Text { text: "Settings"; font-size: 24px; font-weight: 700; color: Theme.text; height: 40px; vertical-alignment: center; }
+
+        Panel {
+            vertical-stretch: 1;
+            cut: 20px;
+            Flickable {
+                x: 28px;
+                y: 24px;
+                width: parent.width - 56px;
+                height: parent.height - 48px;
+                viewport-height: col.preferred-height;
+                col := VerticalLayout {
+                    alignment: start;
+                    spacing: 4px;
+
+                    SectionTitle { text: "Account"; }
+                    SettingRow {
+                        title: root.account-name == "" ? "Not signed in" : root.account-name;
+                        glyph: Theme.ic-account;
+                        hint: "Signed-in accounts can join online servers.";
+                        Btn { label: "Sign out"; glyph: Theme.ic-logout; enabled: root.account-name != "" && !root.busy; clicked => { root.logout(); } }
+                    }
+                    SettingRow {
+                        title: "Offline name";
+                        glyph: Theme.ic-wifi-off;
+                        hint: "Play without signing in under this name.";
+                        HorizontalLayout {
+                            spacing: 8px;
+                            Field {
+                                width: 190px;
+                                placeholder: "Player";
+                                text <=> root.offline-name;
+                                accepted(t) => { root.set-offline-account(t); }
+                            }
+                            Btn { label: "Use name"; enabled: root.offline-name != ""; clicked => { root.set-offline-account(root.offline-name); } }
+                        }
+                    }
+
+                    Rectangle { height: 20px; }
+                    SectionTitle { text: "Game"; }
+                    SettingRow {
+                        title: "Default player name";
+                        glyph: Theme.ic-person;
+                        hint: "Applied to new instances.";
+                        Field {
+                            width: 240px;
+                            text: root.settings.default-player-name;
+                            edited(t) => { root.settings.default-player-name = t; }
+                        }
+                    }
+                    SettingRow {
+                        title: "Default memory";
+                        glyph: Theme.ic-memory;
+                        hint: "Maximum RAM given to a new instance.";
+                        Stepper {
+                            value: root.settings.default-max-memory-mb;
+                            minimum: 1024;
+                            maximum: 32768;
+                            step: 512;
+                            unit: "MB";
+                            changed(v) => { root.settings.default-max-memory-mb = v; }
+                        }
+                    }
+                    SettingRow {
+                        title: "Java runtime";
+                        glyph: Theme.ic-board;
+                        hint: "Where the launcher gets Java from.";
+                        HorizontalLayout {
+                            spacing: 8px;
+                            for v in root.jre-vendors : Chip {
+                                label: v;
+                                selected: root.settings.jre-vendor == v;
+                                clicked => { root.settings.jre-vendor = v; }
+                            }
+                        }
+                    }
+                    SettingRow {
+                        title: "Hide launcher while playing";
+                        glyph: Theme.ic-hidden;
+                        hint: "The window returns when the game closes.";
+                        Toggle {
+                            checked: root.settings.hide-on-launch;
+                            toggled(on) => { root.settings.hide-on-launch = on; }
+                        }
+                    }
+
+                    Rectangle { height: 20px; }
+                    SectionTitle { text: "Downloads"; }
+                    SettingRow {
+                        title: "Parallel downloads";
+                        glyph: Theme.ic-download;
+                        hint: "More workers are faster on good connections.";
+                        Stepper {
+                            value: root.settings.download-worker-count;
+                            minimum: 1;
+                            maximum: 32;
+                            changed(v) => { root.settings.download-worker-count = v; }
+                        }
+                    }
+                    SettingRow {
+                        title: "Colored console output";
+                        glyph: Theme.ic-palette;
+                        hint: "Only affects running the launcher from a terminal.";
+                        Toggle {
+                            checked: root.settings.use-color-output;
+                            toggled(on) => { root.settings.use-color-output = on; }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        padding-top: 22px;
+                        padding-bottom: 8px;
+                        alignment: end;
+                        Btn { label: "Save changes"; glyph: Theme.ic-check; solid: true; enabled: !root.busy; clicked => { root.save(root.settings); } }
+                    }
+                }
+            }
+        }
+    }
+}

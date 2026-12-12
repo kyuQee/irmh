@@ -1,35 +1,56 @@
-// Material Icons *Outlined* font — see download command
-import "./assets/fonts/MaterialIconsOutlined-Regular.otf";
+// IRMH Launcher: design tokens.
+// Palette is strictly monochrome to sit on the greyscale key art; the only
+// hue in the whole UI is `danger`, reserved for destructive actions.
 
 export global Theme {
-    // base
-    out property <color> bg: #0a0a0a;
+    // Surfaces
+    out property <color> bg: #0b0b0c;
+    out property <color> surface: #141517e8;
+    out property <color> surface-raised: #1c1d20;
+    out property <color> line: #ffffff1f;
+    out property <color> line-strong: #ffffff40;
 
-    // glass (white at low alpha over black = frosted look, no blur needed)
-    out property <color> glass-top: #ffffff18;
-    out property <color> glass-bottom: #ffffff05;
-    out property <color> glass-border: #ffffff1f;
-    out property <color> glass-border-hi: #ffffff52;
-    out property <color> hair: #ffffff14;
+    // Content
+    out property <color> text: #f1f1ee;
+    out property <color> text-dim: #a2a2a6;
+    out property <color> text-faint: #66666b;
+    out property <color> ink: #0e0e10;      // text on light fills
+    out property <color> light: #ecece8;    // light fill (Play, active nav)
+    out property <color> danger: #d4625b;
 
-    // type
-    out property <color> text: #ffffff;
-    out property <color> text-dim: #ffffffa3;
-    out property <color> text-mute: #ffffff5c;
+    // Metrics
+    out property <length> sidebar-width: 88px;
+    out property <length> header-height: 84px;
+    out property <length> statusbar-height: 44px;
+    out property <length> gutter: 44px;
 
-    // shape + rhythm
-    out property <length> radius: 8px;
-    out property <length> pad: 24px;
-    out property <length> gap: 16px;
-    out property <duration> fast: 140ms;
-}
-
-export component Icon inherits Text {
-    in property <string> glyph;
-    in property <length> size: 20px;
-    text: glyph;
-    font-family: "Material Icons Outlined";
-    font-size: size;
-    horizontal-alignment: center;
-    vertical-alignment: center;
+    // Icons. If glyphs render as boxes, the family name of the font you
+    // dropped in ui/assets/fonts doesn't match; swap it here (one place).
+    out property <string> icon-font: "Material Icons Outlined";
+    out property <string> ic-home: "\u{e88a}";
+    out property <string> ic-grid: "\u{e9b0}";
+    out property <string> ic-settings: "\u{e8b8}";
+    out property <string> ic-info: "\u{e88e}";
+    out property <string> ic-play: "\u{e037}";
+    out property <string> ic-folder: "\u{e2c8}";
+    out property <string> ic-extension: "\u{e87b}";
+    out property <string> ic-arrow: "\u{e5c8}";
+    out property <string> ic-add: "\u{e145}";
+    out property <string> ic-delete: "\u{e92e}";
+    out property <string> ic-download: "\u{e2c4}";
+    out property <string> ic-person: "\u{e7fd}";
+    out property <string> ic-account: "\u{e853}";
+    out property <string> ic-logout: "\u{e9ba}";
+    out property <string> ic-wifi-off: "\u{e648}";
+    out property <string> ic-memory: "\u{e322}";
+    out property <string> ic-board: "\u{e30d}";
+    out property <string> ic-hidden: "\u{e8f5}";
+    out property <string> ic-palette: "\u{e40a}";
+    out property <string> ic-layers: "\u{e53b}";
+    out property <string> ic-open: "\u{e89e}";
+    out property <string> ic-check: "\u{e86c}";
+    out property <string> ic-sync: "\u{e627}";
+    out property <string> ic-min: "\u{e15b}";
+    out property <string> ic-max: "\u{e3c6}";
+    out property <string> ic-close: "\u{e5cd}";
 }
