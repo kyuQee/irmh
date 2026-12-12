@@ -14,3 +14,4 @@ irmh_data/
 **/.irmh-backup-*/
 snapshot.zsh
 update.zsh
+/snapshot.txt
