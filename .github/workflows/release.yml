@@ -1,5 +1,107 @@
+name: Rolling Build (IRMH Launcher)
+
+on:
+  push:
+    branches: [ main ]
+
+permissions:
+  contents: write
+
+jobs:
+
+  build-cli:
+    name: Build CLI (ubuntu-latest)
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            cmake ninja-build \
+            libcurl4-openssl-dev \
+            nlohmann-json3-dev
+
+      - name: Configure CLI
+        run: |
+          cmake -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DIRMH_BUILD_CLI=ON \
+            -DIRMH_BUILD_GUI=OFF
+
+      - name: Build irmh-cli
+        run: cmake --build build --target irmh-cli
+
+      - name: Package CLI
+        run: |
+          mkdir -p dist
+          cp build/irmh-cli dist/irmh
+          tar -czf irmh-cli-linux-x64.tar.gz -C dist irmh
+
+      - name: Upload CLI artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: irmh-cli-linux-x64
+          path: irmh-cli-linux-x64.tar.gz
+          if-no-files-found: error
+
+  build-gui:
+    name: Build GUI (ubuntu-latest)
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux & Slint deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            cmake ninja-build pkg-config \
+            libcurl4-openssl-dev \
+            nlohmann-json3-dev \
+            libfontconfig1-dev \
+            libxcb-shape0-dev \
+            libxcb-xfixes0-dev \
+            libxkbcommon-dev \
+            libwayland-dev \
+            libgl1-mesa-dev
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo & Slint build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: build
+
+      - name: Configure GUI
+        run: |
+          cmake -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DIRMH_BUILD_CLI=OFF \
+            -DIRMH_BUILD_GUI=ON
+
+      - name: Build irmh-gui
+        run: cmake --build build --target irmh-gui
+
+      - name: Package GUI
+        run: |
+          mkdir -p dist
+          cp build/irmh dist/irmh
+          tar -czf irmh-gui-linux-x64.tar.gz -C dist irmh
+
+      - name: Upload GUI artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: irmh-gui-linux-x64
+          path: irmh-gui-linux-x64.tar.gz
+          if-no-files-found: error
+
+
   release-cli:
-    name: Publish Rolling CLI
+    name: Publish CLI Pre-Release
     runs-on: ubuntu-latest
     needs: build-cli
     if: ${{ needs.build-cli.result == 'success' }}
@@ -25,37 +127,42 @@
         with:
           tag_name: rolling-cli
           name: "IRMH CLI (Latest)"
-          body: "Automatically built from the latest commit on main."
+          body: |
+            Rolling CLI build from the latest main commit.
+            Commit: ${{ github.sha }}
           prerelease: true
           files: artifacts/*
 
-release-gui:
-  name: Publish Rolling GUI
-  runs-on: ubuntu-latest
-  needs: build-gui
-  if: ${{ needs.build-gui.result == 'success' }}
 
-  steps:
-    - uses: actions/checkout@v4
+  release-gui:
+    name: Publish GUI Pre-Release
+    runs-on: ubuntu-latest
+    needs: build-gui
+    if: ${{ needs.build-gui.result == 'success' }}
 
-    - name: Download GUI artifact
-      uses: actions/download-artifact@v4
-      with:
-        name: irmh-gui-linux-x64
-        path: artifacts
+    steps:
+      - uses: actions/checkout@v4
 
-    - name: Move GUI rolling tag
-      run: |
-        git config user.name "github-actions[bot]"
-        git config user.email "github-actions[bot]@users.noreply.github.com"
-        git tag -f rolling-gui
-        git push -f origin rolling-gui
+      - name: Download GUI artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: irmh-gui-linux-x64
+          path: artifacts
 
-    - name: Publish GUI Pre-Release
-      uses: softprops/action-gh-release@v2
-      with:
-        tag_name: rolling-gui
-        name: "IRMH GUI (Latest)"
-        body: "Automatically built from the latest commit on main."
-        prerelease: true
-        files: artifacts/*
+      - name: Move GUI rolling tag
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git tag -f rolling-gui
+          git push -f origin rolling-gui
+
+      - name: Publish GUI Pre-Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: rolling-gui
+          name: "IRMH GUI (Latest)"
+          body: |
+            Rolling GUI build from the latest main commit.
+            Commit: ${{ github.sha }}
+          prerelease: true
+          files: artifacts/*
