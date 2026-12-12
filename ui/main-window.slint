@@ -1,6 +1,6 @@
 import { Theme } from "theme.slint";
 import { InstanceItem, ModItem, NewsItem, ModrinthItem, LauncherSettings, PromptData } from "types.slint";
-import { Icon, NavButton, WindowControls, PromptDialog, CreateInstanceDialog, ModrinthDialog, LoginDialog } from "components.slint";
+import { Icon, Panel, SectionTitle, Btn, NavButton, WindowControls, PromptDialog, CreateInstanceDialog, ModrinthDialog, LoginDialog } from "components.slint";
 import { HomePage } from "home-page.slint";
 import { InstancesPage } from "instances-page.slint";
 import { SettingsPage } from "settings-page.slint";
@@ -18,9 +18,10 @@ export component MainWindow inherits Window {
     preferred-height: 720px;
 
     // ---- State pushed from C++ ------------------------------------------
-    in-out property <int> page: 0;                 // 0 home, 1 instances, 2 settings, 3 about
+    in-out property <int> page: 0;                 // 0 home, 1 instances, 2 settings, 3 about/news
     in property <string> app-version: "v0.1.0";
-    in property <[NewsItem]> news;
+    in property <[NewsItem]> news;                 // top 3 for Home
+    in property <[NewsItem]> all-news;             // full GitHub feed for Page 3
     in property <[InstanceItem]> instances;
     in property <[ModItem]> mods;
     in property <InstanceItem> selected-instance;
@@ -71,6 +72,7 @@ export component MainWindow inherits Window {
     callback submit-login(string, string, string);
     callback logout();
     callback prompt-answered(int, int);
+    callback open-github();
 
     // Window chrome
     callback minimize();
@@ -80,14 +82,19 @@ export component MainWindow inherits Window {
 
     property <image> hero: @image-url("assets/hero.png");
 
-    // ---- Backdrop --------------------------------------------------------
-    Image { source: root.hero; width: 100%; height: 100%; image-fit: cover; }
-    Rectangle { background: @linear-gradient(90deg, #0b0b0cd8 0%, #0b0b0c00 62%); }
-    Rectangle { background: @linear-gradient(180deg, #0b0b0c00 45%, #0b0b0cf0 100%); }
+    // ---- Backdrop (cached as a single offscreen layer) -------------------
+    Rectangle {
+        width: 100%;
+        height: 100%;
+        cache-rendering-hint: true;
+        Image { source: root.hero; width: 100%; height: 100%; image-fit: cover; }
+        Rectangle { background: @linear-gradient(90deg, #0b0b0cd8 0%, #0b0b0c00 62%); }
+        Rectangle { background: @linear-gradient(180deg, #0b0b0c00 45%, #0b0b0cf0 100%); }
+    }
     Rectangle {
         background: Theme.bg;
         opacity: root.page == 0 ? 0.0 : 0.9;
-        animate opacity { duration: 240ms; easing: ease-out; }
+        animate opacity { duration: 150ms; easing: ease-out; }
     }
 
     // ---- Header ----------------------------------------------------------
@@ -117,14 +124,18 @@ export component MainWindow inherits Window {
         close => { root.request-close(); }
     }
 
-    // ---- Pages -----------------------------------------------------------
+    // ---- Pages (kept mounted via `visible` for instant switching) --------
     Rectangle {
         x: Theme.sidebar-width;
         y: Theme.header-height;
         width: root.width - Theme.sidebar-width;
         height: root.height - Theme.header-height - Theme.statusbar-height;
 
-        if root.page == 0 : HomePage {
+        HomePage {
+            width: 100%;
+            height: 100%;
+            visible: root.page == 0;
+            hero: root.hero;
             news: root.news;
             has-active: root.has-active-instance;
             active-name: root.active-instance.name;
@@ -137,7 +148,11 @@ export component MainWindow inherits Window {
             open-settings => { root.page = 2; }
             view-all-news => { root.page = 3; }
         }
-        if root.page == 1 : InstancesPage {
+
+        InstancesPage {
+            width: 100%;
+            height: 100%;
+            visible: root.page == 1;
             instances: root.instances;
             mods: root.mods;
             selected: root.selected-instance;
@@ -156,7 +171,11 @@ export component MainWindow inherits Window {
             toggle-mod(id, file, on) => { root.toggle-mod(id, file, on); }
             remove-mod(id, file) => { root.remove-mod(id, file); }
         }
-        if root.page == 2 : SettingsPage {
+
+        SettingsPage {
+            width: 100%;
+            height: 100%;
+            visible: root.page == 2;
             settings <=> root.settings;
             jre-vendors: root.jre-vendors;
             account-name: root.account-name;
@@ -166,13 +185,64 @@ export component MainWindow inherits Window {
             open-login => { root.open-login(); }
             logout => { root.logout(); }
         }
-        if root.page == 3 : VerticalLayout {
-            padding-left: Theme.gutter;
-            alignment: center;
-            spacing: 8px;
-            Text { text: "IRMH Launcher"; font-size: 28px; font-weight: 700; color: Theme.text; }
-            Text { text: "Version \{root.app-version}"; font-size: 14px; color: Theme.text-dim; }
-            Text { text: "A launcher for Minecraft."; font-size: 14px; color: Theme.text-dim; }
+
+        Rectangle {
+            width: 100%;
+            height: 100%;
+            visible: root.page == 3;
+            VerticalLayout {
+                padding-left: Theme.gutter;
+                padding-right: Theme.gutter;
+                padding-bottom: 24px;
+                spacing: 14px;
+
+                HorizontalLayout {
+                    height: 40px;
+                    spacing: 12px;
+                    Text { text: "Updates & About"; font-size: 24px; font-weight: 700; color: Theme.text; vertical-alignment: center; horizontal-stretch: 1; }
+                    Text { text: "IRMH " + root.app-version; font-size: 13px; color: Theme.text-dim; vertical-alignment: center; }
+                    Btn { label: "GitHub"; glyph: Theme.ic-arrow; clicked => { root.open-github(); } }
+                }
+
+                Panel {
+                    vertical-stretch: 1;
+                    cut: 20px;
+                    VerticalLayout {
+                        padding: 28px;
+                        spacing: 14px;
+                        SectionTitle { text: "Recent GitHub Activity (kyuQee/irmh)"; }
+                        if root.all-news.length == 0 : Text {
+                            text: "No updates fetched yet.";
+                            font-size: 13px;
+                            color: Theme.text-dim;
+                        }
+                        Flickable {
+                            vertical-stretch: 1;
+                            viewport-height: news-col.preferred-height;
+                            news-col := VerticalLayout {
+                                alignment: start;
+                                for n in root.all-news : Rectangle {
+                                    height: 64px;
+                                    Rectangle { y: parent.height - 1px; height: 1px; background: Theme.line; }
+                                    HorizontalLayout {
+                                        spacing: 14px;
+                                        padding-left: 6px;
+                                        padding-right: 6px;
+                                        VerticalLayout {
+                                            horizontal-stretch: 1;
+                                            alignment: center;
+                                            spacing: 3px;
+                                            Text { text: n.title; font-size: 14px; font-weight: 600; color: Theme.text; overflow: elide; }
+                                            Text { text: n.subtitle; font-size: 12px; color: Theme.text-dim; overflow: elide; }
+                                        }
+                                        Text { text: n.date; font-size: 12px; color: Theme.text-faint; vertical-alignment: center; }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 

@@ -1,5 +1,10 @@
 #include "gui_controller.h"
 
+#include <chrono>
+#include <curl/curl.h>
+#include <fstream>
+#include <nlohmann/json.hpp>
+#include <sstream>
 #ifdef IRMH_HAS_GUI
 
 #include "auth/account_manager.h"
@@ -131,6 +136,225 @@ namespace
     }
 }
 
+
+namespace
+{
+    constexpr const char* GITHUB_REPO_URL = "https://github.com/kyuQee/irmh";
+    constexpr const char* GITHUB_RELEASES_API = "https://api.github.com/repos/kyuQee/irmh/releases?per_page=8";
+    constexpr const char* GITHUB_COMMITS_API = "https://api.github.com/repos/kyuQee/irmh/commits?per_page=8";
+    constexpr auto NEWS_CACHE_TTL = std::chrono::minutes(15);
+
+    struct RawNewsEntry
+    {
+        std::string title;
+        std::string subtitle;
+        std::string date;
+    };
+
+    std::string trimNewsWhitespace(const std::string& s)
+    {
+        auto first = s.find_first_not_of(" \t\r\n");
+        if (first == std::string::npos)
+            return "";
+        auto last = s.find_last_not_of(" \t\r\n");
+        return s.substr(first, last - first + 1);
+    }
+
+    void openUrlInDesktop(const std::string& url)
+    {
+#ifdef _WIN32
+        ShellExecuteA(nullptr, "open", url.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+#elif defined(__APPLE__)
+        std::string cmd = "open \"" + url + "\" >/dev/null 2>&1 &";
+        [[maybe_unused]] int rc = std::system(cmd.c_str());
+#else
+        std::string cmd = "xdg-open \"" + url + "\" >/dev/null 2>&1 &";
+        [[maybe_unused]] int rc = std::system(cmd.c_str());
+#endif
+    }
+
+    std::size_t newsCurlWrite(void* contents, std::size_t size, std::size_t nmemb, void* userPtr)
+    {
+        std::size_t bytes = size * nmemb;
+        static_cast<std::string*>(userPtr)->append(static_cast<char*>(contents), bytes);
+        return bytes;
+    }
+
+    int newsCurlAbortCheck(void* clientp, curl_off_t, curl_off_t, curl_off_t, curl_off_t)
+    {
+        auto* stopping = static_cast<const std::atomic<bool>*>(clientp);
+        return (stopping && stopping->load(std::memory_order_relaxed)) ? 1 : 0;
+    }
+
+    std::optional<nlohmann::json> fetchGithubJson(const std::string& url, const std::atomic<bool>& stopping)
+    {
+        if (stopping.load(std::memory_order_relaxed))
+            return std::nullopt;
+
+        CURL* curl = curl_easy_init();
+        if (!curl)
+            return std::nullopt;
+
+        struct curl_slist* headers = nullptr;
+        headers = curl_slist_append(headers, "Accept: application/vnd.github+json");
+        headers = curl_slist_append(headers, "X-GitHub-Api-Version: 2022-11-28");
+
+        std::string body;
+        long status = 0;
+        curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
+        curl_easy_setopt(curl, CURLOPT_USERAGENT, "irmh-launcher/0.1.0");
+        curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
+        curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
+        curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
+        curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 4L);
+        curl_easy_setopt(curl, CURLOPT_TIMEOUT, 8L);
+        curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, newsCurlWrite);
+        curl_easy_setopt(curl, CURLOPT_WRITEDATA, &body);
+        curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
+        curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, newsCurlAbortCheck);
+        curl_easy_setopt(curl, CURLOPT_XFERINFODATA, const_cast<std::atomic<bool>*>(&stopping));
+
+        CURLcode res = curl_easy_perform(curl);
+        curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status);
+        curl_slist_free_all(headers);
+        curl_easy_cleanup(curl);
+
+        if (res != CURLE_OK || status < 200 || status >= 300 || body.empty())
+            return std::nullopt;
+
+        try
+        {
+            return nlohmann::json::parse(body);
+        }
+        catch (...)
+        {
+            return std::nullopt;
+        }
+    }
+
+    std::string safeJsonString(const nlohmann::json& obj, const char* key, const std::string& fallback = "")
+    {
+        auto it = obj.find(key);
+        if (it != obj.end() && it->is_string())
+            return it->get<std::string>();
+        return fallback;
+    }
+
+    std::string cleanMarkdownLine(const std::string& text)
+    {
+        std::istringstream iss(text);
+        std::string line;
+        while (std::getline(iss, line))
+        {
+            if (!line.empty() && line.back() == '\r')
+                line.pop_back();
+            line = trimNewsWhitespace(line);
+            if (line.empty() || line.rfind("![", 0) == 0 || line.rfind("---", 0) == 0)
+                continue;
+            while (!line.empty() && (line.front() == '#' || line.front() == '-' || line.front() == '*' || line.front() == ' '))
+                line.erase(line.begin());
+            line = trimNewsWhitespace(line);
+            if (!line.empty())
+                return line.size() > 110 ? (line.substr(0, 107) + "...") : line;
+        }
+        return "";
+    }
+
+    std::string formatIsoDate(const std::string& iso)
+    {
+        return (iso.size() >= 10) ? iso.substr(0, 10) : iso;
+    }
+
+    std::filesystem::path getNewsCachePath()
+    {
+        return irmh::StorageHandler::getCachePath() / "github_news.json";
+    }
+
+    std::vector<RawNewsEntry> loadNewsCache(bool& isFresh)
+    {
+        isFresh = false;
+        std::vector<RawNewsEntry> entries;
+        auto cachePath = getNewsCachePath();
+        std::error_code ec;
+        if (!std::filesystem::exists(cachePath, ec) || ec)
+            return entries;
+
+        auto lastWrite = std::filesystem::last_write_time(cachePath, ec);
+        if (!ec)
+        {
+            auto age = std::filesystem::file_time_type::clock::now() - lastWrite;
+            isFresh = (age >= std::chrono::seconds(0) && age < NEWS_CACHE_TTL);
+        }
+
+        std::ifstream in(cachePath);
+        if (!in.is_open())
+            return entries;
+
+        try
+        {
+            nlohmann::json arr;
+            in >> arr;
+            if (!arr.is_array())
+                return entries;
+            for (const auto& item : arr)
+            {
+                if (!item.is_object())
+                    continue;
+                RawNewsEntry e;
+                e.title = safeJsonString(item, "title");
+                e.subtitle = safeJsonString(item, "subtitle");
+                e.date = safeJsonString(item, "date");
+                if (!e.title.empty())
+                    entries.push_back(std::move(e));
+            }
+        }
+        catch (...) {}
+
+        return entries;
+    }
+
+    void saveNewsCache(const std::vector<RawNewsEntry>& entries)
+    {
+        auto cachePath = getNewsCachePath();
+        std::error_code ec;
+        std::filesystem::create_directories(cachePath.parent_path(), ec);
+
+        nlohmann::json arr = nlohmann::json::array();
+        for (const auto& e : entries)
+        {
+            arr.push_back({
+                {"title", e.title},
+                {"subtitle", e.subtitle},
+                {"date", e.date}
+            });
+        }
+        std::ofstream out(cachePath);
+        if (out.is_open())
+            out << arr.dump(2) << '\n';
+    }
+
+    std::vector<NewsItem> toSlintNews(const std::vector<RawNewsEntry>& raw)
+    {
+        std::vector<NewsItem> out;
+        out.reserve(raw.size());
+        for (const auto& e : raw)
+            out.push_back({slint::SharedString(e.title), slint::SharedString(e.subtitle), slint::SharedString(e.date)});
+        return out;
+    }
+
+    void applyNewsToWindow(const slint::ComponentHandle<MainWindow>& ui, const std::vector<NewsItem>& allItems)
+    {
+        std::vector<NewsItem> homeItems;
+        std::size_t homeCount = std::min<std::size_t>(allItems.size(), 3);
+        homeItems.reserve(homeCount);
+        for (std::size_t i = 0; i < homeCount; ++i)
+            homeItems.push_back(allItems[i]);
+
+        ui->set_news(std::make_shared<slint::VectorModel<NewsItem>>(std::move(homeItems)));
+        ui->set_all_news(std::make_shared<slint::VectorModel<NewsItem>>(allItems));
+    }
+}
+
 namespace irmh
 {
     GuiController::GuiController()
@@ -190,6 +414,10 @@ namespace irmh
 
     void GuiController::shutdownWorker()
     {
+        _newsStopping.store(true, std::memory_order_relaxed);
+        if (_newsThread.joinable())
+            _newsThread.join();
+
         {
             std::lock_guard lock(_promptMutex);
             if (_pendingPrompt)
@@ -395,6 +623,10 @@ namespace irmh
 
     void GuiController::bindUiCallbacks()
     {
+        _ui->on_open_github([]() {
+            openUrlInDesktop(GITHUB_REPO_URL);
+        });
+
         slint::ComponentWeakHandle<MainWindow> weakUi(_ui);
 
         _ui->on_minimize([weakUi]() {
@@ -931,14 +1163,120 @@ namespace irmh
         }
     }
 
+    void GuiController::applyNewsToUi(const std::vector<NewsItem>& allItems)
+    {
+        applyNewsToWindow(_ui, allItems);
+    }
+
     void GuiController::populateInitialNews()
     {
-        std::vector<NewsItem> items = {
-            {"Modrinth Graph Solver", "Auto-resolves dependencies, version migrations, and conflicts.", "v0.1.0"},
-            {"Multi-Loader Support", "Launch Vanilla, Fabric, Quilt, and Forge instances seamlessly.", "v0.1.0"},
-            {"Jar-in-Jar Scanner", "Deep nested dependency inspection for every installed mod.", "v0.1.0"}
-        };
-        _ui->set_news(std::make_shared<slint::VectorModel<NewsItem>>(std::move(items)));
+        bool cacheFresh = false;
+        auto cached = loadNewsCache(cacheFresh);
+        if (!cached.empty())
+        {
+            applyNewsToUi(toSlintNews(cached));
+        }
+        else
+        {
+            applyNewsToUi({
+                {"IRMH Launcher", "Fetching latest updates from github.com/kyuQee/irmh...", "v0.1.0"}
+            });
+        }
+
+        if (!cacheFresh)
+            fetchGithubNewsAsync();
+    }
+
+    void GuiController::fetchGithubNewsAsync()
+    {
+        slint::ComponentWeakHandle<MainWindow> weakUi(_ui);
+        _newsThread = std::thread([this, weakUi]() {
+            std::vector<RawNewsEntry> fetched;
+
+            // 1. Prefer published GitHub releases
+            if (auto releases = fetchGithubJson(GITHUB_RELEASES_API, _newsStopping);
+                releases.has_value() && releases->is_array())
+            {
+                for (const auto& rel : *releases)
+                {
+                    if (!rel.is_object() || rel.value("draft", false))
+                        continue;
+
+                    std::string tag = safeJsonString(rel, "tag_name");
+                    std::string title = safeJsonString(rel, "name");
+                    if (title.empty())
+                        title = tag.empty() ? "Release" : ("Release " + tag);
+
+                    std::string subtitle = cleanMarkdownLine(safeJsonString(rel, "body"));
+                    if (subtitle.empty())
+                        subtitle = tag.empty() ? "New release on GitHub" : ("Tag " + tag + " on GitHub");
+
+                    std::string date = formatIsoDate(safeJsonString(rel, "published_at"));
+                    fetched.push_back({std::move(title), std::move(subtitle), std::move(date)});
+                }
+            }
+
+            // 2. Fallback / top-up with recent commits when releases are sparse or absent
+            if (fetched.size() < 3 && !_newsStopping.load(std::memory_order_relaxed))
+            {
+                if (auto commits = fetchGithubJson(GITHUB_COMMITS_API, _newsStopping);
+                    commits.has_value() && commits->is_array())
+                {
+                    for (const auto& item : *commits)
+                    {
+                        if (!item.is_object() || !item.contains("commit") || !item["commit"].is_object())
+                            continue;
+
+                        const auto& commit = item["commit"];
+                        std::string fullMsg = safeJsonString(commit, "message");
+                        std::string title;
+                        std::string bodySummary;
+
+                        std::size_t nl = fullMsg.find('\n');
+                        if (nl == std::string::npos)
+                        {
+                            title = trimNewsWhitespace(fullMsg);
+                        }
+                        else
+                        {
+                            title = trimNewsWhitespace(fullMsg.substr(0, nl));
+                            bodySummary = cleanMarkdownLine(fullMsg.substr(nl + 1));
+                        }
+                        if (title.empty())
+                            continue;
+
+                        std::string author = "kyuQee";
+                        std::string date;
+                        if (commit.contains("author") && commit["author"].is_object())
+                        {
+                            std::string a = safeJsonString(commit["author"], "name");
+                            if (!a.empty())
+                                author = a;
+                            date = formatIsoDate(safeJsonString(commit["author"], "date"));
+                        }
+
+                        std::string sha = safeJsonString(item, "sha");
+                        std::string shortSha = sha.size() >= 7 ? sha.substr(0, 7) : sha;
+                        std::string subtitle = !bodySummary.empty()
+                            ? bodySummary
+                            : ("Commit " + shortSha + " by " + author);
+
+                        fetched.push_back({std::move(title), std::move(subtitle), std::move(date)});
+                        if (fetched.size() >= 10)
+                            break;
+                    }
+                }
+            }
+
+            if (fetched.empty() || _newsStopping.load(std::memory_order_relaxed))
+                return;
+
+            saveNewsCache(fetched);
+            slint::invoke_from_event_loop([weakUi, fetched = std::move(fetched)]() {
+                if (auto ui = weakUi.lock())
+                    applyNewsToWindow(*ui, toSlintNews(fetched));
+            });
+        });
     }
 }
 

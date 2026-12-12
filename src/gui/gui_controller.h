@@ -42,6 +42,8 @@ namespace irmh
         void refreshInstancesAndMods(std::optional<std::uint32_t> selectId = std::nullopt);
         void refreshSettingsAndAccount();
         void populateInitialNews();
+        void applyNewsToUi(const std::vector<NewsItem>& allItems);
+        void fetchGithubNewsAsync();
 
         std::pair<int, int> askPrompt(
             const std::string& title,
@@ -59,6 +61,9 @@ namespace irmh
         std::deque<std::function<void()>> _tasks;
         bool _stopping = false;
         std::thread _workerThread;
+
+        std::atomic<bool> _newsStopping{false};
+        std::thread _newsThread;
 
         std::mutex _promptMutex;
         std::shared_ptr<std::promise<std::pair<int, int>>> _pendingPrompt;
