@@ -35,7 +35,7 @@ jobs:
       - name: Package CLI
         run: |
           mkdir -p dist
-          cp build/irmh dist/irmh
+          cp build/irmh-cli dist/irmh
           tar -czf irmh-cli-linux-x64.tar.gz -C dist irmh
 
       - name: Upload CLI artifact
