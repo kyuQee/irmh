@@ -17,12 +17,10 @@ namespace
     {
         std::error_code errorCode;
 #ifdef __linux__
-
         auto selfExe = std::filesystem::read_symlink("/proc/self/exe", errorCode);
         if (!errorCode && !selfExe.empty())
             return selfExe;
 #endif
-
         auto canonicalPath = std::filesystem::weakly_canonical(argv0, errorCode);
         return errorCode ? std::filesystem::path(argv0) : canonicalPath;
     }
@@ -48,26 +46,25 @@ namespace
             return 1;
         }
 
-        // Source user's real ~/.zshrc first so native autocomplete, aliases, and theme stay intact
         rcFile << "if [[ -f \"$HOME/.zshrc\" ]]; then source \"$HOME/.zshrc\"; fi\n";
         rcFile << "export IRMH_BIN=\"" << binary << "\"\n";
         rcFile << "PROMPT=\"%F{blue}%B(irmh)%b%f ${PROMPT}\"\n\n";
 
-        // Bind IRMH commands directly (leaving native ls, rm, cd, clear untouched)
-        rcFile << "list()   { \"$IRMH_BIN\" list \"$@\"; }\n";
-        rcFile << "create() { \"$IRMH_BIN\" create \"$@\"; }\n";
-        rcFile << "edit()   { \"$IRMH_BIN\" edit \"$@\"; }\n";
-        rcFile << "import() { \"$IRMH_BIN\" import \"$@\"; }\n";
-        rcFile << "search() { \"$IRMH_BIN\" search \"$@\"; }\n";
-        rcFile << "check()  { \"$IRMH_BIN\" check \"$@\"; }\n";
-        rcFile << "update() { \"$IRMH_BIN\" update \"$@\"; }\n";
-        rcFile << "launch() { \"$IRMH_BIN\" launch \"$@\"; }\n";
-        rcFile << "delete() { \"$IRMH_BIN\" delete \"$@\"; }\n";
+        rcFile << "list()    { \"$IRMH_BIN\" list \"$@\"; }\n";
+        rcFile << "create()  { \"$IRMH_BIN\" create \"$@\"; }\n";
+        rcFile << "edit()    { \"$IRMH_BIN\" edit \"$@\"; }\n";
+        rcFile << "import()  { \"$IRMH_BIN\" import \"$@\"; }\n";
+        rcFile << "search()  { \"$IRMH_BIN\" search \"$@\"; }\n";
+        rcFile << "mods()    { \"$IRMH_BIN\" mods \"$@\"; }\n";
+        rcFile << "check()   { \"$IRMH_BIN\" check \"$@\"; }\n";
+        rcFile << "update()  { \"$IRMH_BIN\" update \"$@\"; }\n";
+        rcFile << "launch()  { \"$IRMH_BIN\" launch \"$@\"; }\n";
+        rcFile << "delete()  { \"$IRMH_BIN\" delete \"$@\"; }\n";
         rcFile << "account() { \"$IRMH_BIN\" account \"$@\"; }\n";
-        rcFile << "config() { \"$IRMH_BIN\" config \"$@\"; }\n";
-        rcFile << "compat() { \"$IRMH_BIN\" compat \"$@\"; }\n";
-        rcFile << "help()   { \"$IRMH_BIN\" help \"$@\"; }\n";
-        rcFile << "quit()   { exit 0; }\n\n";
+        rcFile << "config()  { \"$IRMH_BIN\" config \"$@\"; }\n";
+        rcFile << "compat()  { \"$IRMH_BIN\" compat \"$@\"; }\n";
+        rcFile << "help()    { \"$IRMH_BIN\" help \"$@\"; }\n";
+        rcFile << "quit()    { exit 0; }\n\n";
 
         rcFile << "echo '\\033[1;34m::\\033[0m \\033[1mEntered IRMH Launcher environment\\033[0m (type \\033[1mhelp\\033[0m for commands, \\033[1mquit\\033[0m to leave)'\n";
         rcFile.close();
@@ -89,7 +86,6 @@ int main(int argc, char* argv[])
 {
     try
     {
-        // No arguments: drop into an (irmh) native zsh session
         if (argc <= 1)
             return startInteractiveShellSession(resolveExecutablePath(argv[0]));
 

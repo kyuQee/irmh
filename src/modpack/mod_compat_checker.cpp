@@ -20,13 +20,29 @@ namespace
         std::string normalized;
         normalized.reserve(rawRange.size());
         for (char ch : rawRange)
-        {
-            if (ch == ' ')
-                normalized.push_back(',');
-            else
-                normalized.push_back(ch);
-        }
+            normalized.push_back(ch == ' ' ? ',' : ch);
         return normalized;
+    }
+
+    std::string extractFabricRange(const nlohmann::json& value)
+    {
+        if (value.is_string())
+            return normalizeFabricRange(value.get<std::string>());
+
+        if (value.is_array())
+        {
+            std::string joined;
+            for (const auto& item : value)
+            {
+                if (!item.is_string())
+                    continue;
+                if (!joined.empty())
+                    joined += "||";
+                joined += normalizeFabricRange(item.get<std::string>());
+            }
+            return joined;
+        }
+        return "";
     }
 
     bool isBuiltinEnvironmentId(const std::string& dependencyId)
@@ -104,12 +120,12 @@ namespace irmh
             {
                 for (const auto& [depId, depRange] : modJson["depends"].items())
                 {
-                    // Skip "java" here; JRE version is handled by MinecraftManager/JreProvider
                     if (depId == "java")
                         continue;
 
-                    if (depRange.is_string())
-                        modInfo.dependencies[depId] = normalizeFabricRange(depRange.get<std::string>());
+                    std::string range = extractFabricRange(depRange);
+                    if (!range.empty())
+                        modInfo.dependencies[depId] = std::move(range);
                 }
             }
 
@@ -119,8 +135,9 @@ namespace irmh
                 {
                     for (const auto& [conflictId, conflictRange] : modJson[key].items())
                     {
-                        if (conflictRange.is_string())
-                            modInfo.conflicts[conflictId] = normalizeFabricRange(conflictRange.get<std::string>());
+                        std::string range = extractFabricRange(conflictRange);
+                        if (!range.empty())
+                            modInfo.conflicts[conflictId] = std::move(range);
                     }
                 }
             };
@@ -157,7 +174,6 @@ namespace irmh
             std::string topLevelJson = readFileFromJar(entry.path(), "fabric.mod.json");
             parseFabricModJson(topLevelJson, entry.path(), false, scannedMods);
 
-            // Extract nested Fabric Jar-in-Jar (META-INF/jars/*.jar)
             std::filesystem::path modTempDir = tempJijDir / entry.path().stem();
             std::filesystem::create_directories(modTempDir, errorCode);
 
@@ -243,8 +259,6 @@ namespace irmh
             if (!modIdToJarPath.count(mod.modId))
                 modIdToJarPath[mod.modId] = mod.jarFilePath;
 
-            // Only top-level mods need their own dependency graph checked against the environment
-            // Nested JiJ mods still register their ID + provides so dependents find them
             if (!mod.isNestedJar)
                 registerPackage({mod.modId, mod.version, mod.dependencies, mod.conflicts});
             else
@@ -261,7 +275,6 @@ namespace irmh
             return true;
         }
 
-        // Group issues by offending mod ID so the user can decide individually
         std::unordered_map<std::string, std::vector<std::string>> issuesByMod;
         for (const auto& err : report.errors)
         {

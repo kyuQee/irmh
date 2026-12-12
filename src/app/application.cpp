@@ -14,6 +14,7 @@
 #include "storage/storage_handler.h"
 #include "version/version_compat.h"
 
+#include <algorithm>
 #include <cctype>
 #include <iostream>
 #include <sstream>
@@ -40,7 +41,6 @@ namespace
         return password;
     }
 
-
     std::string formatDownloadCount(std::uint64_t count)
     {
         if (count >= 1'000'000)
@@ -60,6 +60,25 @@ namespace
             joined << args[i];
         }
         return joined.str();
+    }
+
+    std::optional<irmh::InstanceConfig> resolveInstanceTarget(
+        const irmh::InstanceManager& instances,
+        const std::string& target)
+    {
+        try
+        {
+            std::size_t pos = 0;
+            unsigned long parsed = std::stoul(target, &pos);
+            if (pos == target.size())
+            {
+                if (auto byId = instances.getInstanceById(static_cast<std::uint32_t>(parsed)))
+                    return byId;
+            }
+        }
+        catch (...) {}
+
+        return instances.getInstanceByName(target);
     }
 }
 
@@ -226,25 +245,14 @@ namespace irmh
         }
 
         listInstances();
-        std::cout << "\033[1;32m==>\033[0m Target instance ID: ";
-        std::string instanceIdLine;
-        std::getline(std::cin, instanceIdLine);
+        std::cout << "\033[1;32m==>\033[0m Target instance ID or name: ";
+        std::string targetLine;
+        std::getline(std::cin, targetLine);
 
-        std::uint32_t targetId = 0;
-        try
-        {
-            targetId = static_cast<std::uint32_t>(std::stoul(instanceIdLine));
-        }
-        catch (...)
-        {
-            Console::error(TAG, "Invalid instance ID");
-            return;
-        }
-
-        auto targetInstance = _instances.getInstanceById(targetId);
+        auto targetInstance = resolveInstanceTarget(_instances, targetLine);
         if (!targetInstance.has_value())
         {
-            Console::error(TAG, "Instance #%u not found", targetId);
+            Console::error(TAG, "Instance '%s' not found", targetLine.c_str());
             return;
         }
 
@@ -296,13 +304,14 @@ namespace irmh
         Console::section("IRMH Launcher - Commands");
         Console::plain("  list                                          List all instances");
         Console::plain("  create <name> <mc> [loader] [loader_ver]      Create a new instance");
-        Console::plain("  edit <id> <field> <value>                     Edit instance (name|memory|player|mc|loader|loader_ver)");
+        Console::plain("  edit <id|name> [field] [value]                Edit instance (name|memory|player|mc|loader|loader_ver)");
         Console::plain("  import <file.mrpack> [name]                   Import a Modrinth modpack");
         Console::plain("  search [-t mod|modpack|shader|resourcepack] <query>   Search & install from Modrinth");
-        Console::plain("  check <id>                                    Check mod dependencies/conflicts & resolve");
-        Console::plain("  update <id> [target_mc_ver]                   Graph-solve, auto-install deps & update/migrate");
-        Console::plain("  launch <id>                                   Install & launch an instance");
-        Console::plain("  delete <id>                                   Delete an instance (reuses lowest ID)");
+        Console::plain("  mods <id|name> [list|disable|remove|enable <mod>]  Manage installed mods");
+        Console::plain("  check <id|name>                               Check mod dependencies/conflicts & resolve");
+        Console::plain("  update <id|name> [target_mc_ver]              Graph-solve, auto-install deps & update/migrate");
+        Console::plain("  launch <id|name>                              Install & launch an instance");
+        Console::plain("  delete <id|name>                              Delete an instance (reuses lowest ID)");
         Console::plain("  account [login <url> <email> | offline <user> | logout]  Manage auth account");
         Console::plain("  config [set <key> <value>]                    View or update global config");
         Console::plain("  compat <ver> <expr>                           Test a version constraint");
@@ -350,7 +359,6 @@ namespace irmh
             account.userType = "mojang";
             account.authServerUrl = savedAccount->authServerUrl;
 
-            // Detect authlib mods in mods/ that conflict with launcher authlib-injector
             std::vector<std::filesystem::path> conflictingAuthMods;
             std::error_code modsError;
             std::filesystem::path modsDirectory = instance->gameDirectory / "mods";
@@ -377,7 +385,7 @@ namespace irmh
                 for (const auto& modPath : conflictingAuthMods)
                     Console::plain("    - %s", modPath.filename().string().c_str());
 
-                std::cout << "[1;33m::[0m Disable conflicting authlib mod(s) and use IRMH launcher auth? [Y/n] ";
+                std::cout << "\033[1;33m::\033[0m Disable conflicting authlib mod(s) and use IRMH launcher auth? [Y/n] ";
                 std::string userChoice;
                 std::getline(std::cin, userChoice);
 
@@ -423,6 +431,7 @@ namespace irmh
                 : (instance->playerName.empty() ? _globalSettings.defaultPlayerName : instance->playerName);
             account = LaunchAccount::createOffline(activePlayer);
         }
+
         return Launcher::launch(
             *instance,
             *resolvedVersion,
@@ -432,15 +441,186 @@ namespace irmh
         );
     }
 
-    ModLoaderType parseLoaderType(const std::string& raw)
+    bool Application::manageInstanceMods(std::uint32_t instanceId, const std::vector<std::string>& subArgs)
     {
-        std::string lower = raw;
-        for (char& ch : lower)
-            ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-        if (lower == "fabric") return ModLoaderType::FABRIC;
-        if (lower == "quilt")  return ModLoaderType::QUILT;
-        if (lower == "forge" || lower == "neoforge") return ModLoaderType::FORGE;
-        return ModLoaderType::VANILLA;
+        auto instance = _instances.getInstanceById(instanceId);
+        if (!instance.has_value())
+        {
+            Console::error(TAG, "Instance #%u not found", instanceId);
+            return false;
+        }
+
+        std::filesystem::path modsDir = instance->gameDirectory / "mods";
+        std::error_code ec;
+        if (!std::filesystem::exists(modsDir, ec))
+        {
+            Console::info(TAG, "No mods/ directory found for '%s'", instance->name.c_str());
+            return true;
+        }
+
+        struct ModEntry
+        {
+            std::filesystem::path path;
+            std::string displayName;
+            bool enabled = true;
+            std::uintmax_t sizeBytes = 0;
+        };
+
+        std::vector<ModEntry> mods;
+        for (const auto& entry : std::filesystem::directory_iterator(modsDir, ec))
+        {
+            if (!entry.is_regular_file())
+                continue;
+
+            std::string fname = entry.path().filename().string();
+            bool isEnabled = fname.size() > 4 && fname.compare(fname.size() - 4, 4, ".jar") == 0;
+            bool isDisabled = fname.size() > 13 && fname.compare(fname.size() - 13, 13, ".jar.disabled") == 0;
+            if (!isEnabled && !isDisabled)
+                continue;
+
+            ModEntry item;
+            item.path = entry.path();
+            item.displayName = isDisabled ? fname.substr(0, fname.size() - 9) : fname;
+            item.enabled = isEnabled;
+            item.sizeBytes = entry.file_size(ec);
+            mods.push_back(std::move(item));
+        }
+
+        std::sort(mods.begin(), mods.end(), [](const ModEntry& a, const ModEntry& b) {
+            return a.displayName < b.displayName;
+        });
+
+        auto formatSize = [](std::uintmax_t bytes) -> std::string {
+            if (bytes >= 1024 * 1024)
+                return std::to_string(bytes / (1024 * 1024)) + "." + std::to_string((bytes % (1024 * 1024)) * 10 / (1024 * 1024)) + " MB";
+            if (bytes >= 1024)
+                return std::to_string(bytes / 1024) + " KB";
+            return std::to_string(bytes) + " B";
+        };
+
+        std::string action = subArgs.empty() ? "list" : subArgs[0];
+
+        if (action == "list" || action == "ls")
+        {
+            if (mods.empty())
+            {
+                Console::info(TAG, "No mods found in '%s'", instance->name.c_str());
+                return true;
+            }
+
+            std::size_t enabledCount = 0;
+            for (const auto& m : mods)
+                if (m.enabled) ++enabledCount;
+
+            Console::section("Mods in '%s' (%zu loaded, %zu disabled)",
+                             instance->name.c_str(), enabledCount, mods.size() - enabledCount);
+            Console::plain("  %-4s  %-8s  %-48s  %s", "#", "STATUS", "MOD FILE", "SIZE");
+            Console::plain("  %-4s  %-8s  %-48s  %s", "----", "--------", "------------------------------------------------", "--------");
+
+            for (std::size_t i = 0; i < mods.size(); ++i)
+            {
+                const auto& m = mods[i];
+                const char* statusBadge = m.enabled ? "\033[1;32m[ON]\033[0m    " : "\033[1;33m[OFF]\033[0m   ";
+                Console::plain("  %-4zu  %s  %-48s  %s",
+                               i + 1, statusBadge, m.displayName.c_str(), formatSize(m.sizeBytes).c_str());
+            }
+            return true;
+        }
+
+        bool wantDisable = (action == "disable" || action == "remove" || action == "rm");
+        bool wantEnable = (action == "enable");
+
+        if (!wantDisable && !wantEnable)
+        {
+            Console::error(TAG, "Unknown mods action '%s'. Usage: mods <id|name> [list | disable|remove <mod> | enable <mod>]", action.c_str());
+            return false;
+        }
+
+        if (subArgs.size() < 2)
+        {
+            Console::error(TAG, "Usage: mods <id|name> %s <index|name>", action.c_str());
+            return false;
+        }
+
+        std::string query = joinArgs(subArgs, 1);
+        std::vector<std::size_t> matches;
+
+        try
+        {
+            std::size_t pos = 0;
+            unsigned long idx = std::stoul(query, &pos);
+            if (pos == query.size() && idx >= 1 && idx <= mods.size())
+                matches.push_back(idx - 1);
+        }
+        catch (...) {}
+
+        if (matches.empty())
+        {
+            std::string lowerQuery = query;
+            for (char& ch : lowerQuery)
+                ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+
+            for (std::size_t i = 0; i < mods.size(); ++i)
+            {
+                std::string lowerName = mods[i].displayName;
+                for (char& ch : lowerName)
+                    ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+
+                if (lowerName.find(lowerQuery) != std::string::npos)
+                    matches.push_back(i);
+            }
+        }
+
+        if (matches.empty())
+        {
+            Console::error(TAG, "No mod matching '%s' found in '%s'", query.c_str(), instance->name.c_str());
+            return false;
+        }
+
+        if (matches.size() > 1)
+        {
+            Console::warn(TAG, "Multiple mods match '%s'. Specify a more exact name or use its # index:", query.c_str());
+            for (std::size_t idx : matches)
+                Console::plain("  [%zu] %s (%s)", idx + 1, mods[idx].displayName.c_str(), mods[idx].enabled ? "ON" : "OFF");
+            return false;
+        }
+
+        const auto& target = mods[matches[0]];
+        if (wantDisable)
+        {
+            if (!target.enabled)
+            {
+                Console::info(TAG, "'%s' is already disabled.", target.displayName.c_str());
+                return true;
+            }
+            std::filesystem::path disabledPath = target.path;
+            disabledPath += ".disabled";
+            std::filesystem::rename(target.path, disabledPath, ec);
+            if (ec)
+            {
+                Console::error(TAG, "Failed to disable %s: %s", target.displayName.c_str(), ec.message().c_str());
+                return false;
+            }
+            Console::success("Disabled %s (kept on disk as .jar.disabled)", target.displayName.c_str());
+            return true;
+        }
+        else
+        {
+            if (target.enabled)
+            {
+                Console::info(TAG, "'%s' is already enabled.", target.displayName.c_str());
+                return true;
+            }
+            std::filesystem::path enabledPath = target.path.parent_path() / target.displayName;
+            std::filesystem::rename(target.path, enabledPath, ec);
+            if (ec)
+            {
+                Console::error(TAG, "Failed to enable %s: %s", target.displayName.c_str(), ec.message().c_str());
+                return false;
+            }
+            Console::success("Enabled %s", target.displayName.c_str());
+            return true;
+        }
     }
 
     int Application::runCommand(const std::vector<std::string>& args)
@@ -481,99 +661,55 @@ namespace irmh
         {
             if (args.size() < 2)
             {
-                Console::error(TAG, "Usage: edit <id> <name|memory|player|mc|loader|loader_ver> <value>");
+                Console::error(TAG, "Usage: edit <id|name> <name|memory|player|mc|loader|loader_ver> <value>");
                 return 1;
             }
-            try
+
+            auto instance = resolveInstanceTarget(_instances, args[1]);
+            if (!instance.has_value())
             {
-                std::uint32_t id = static_cast<std::uint32_t>(std::stoul(args[1]));
-                auto instance = _instances.getInstanceById(id);
-                if (!instance.has_value())
-                {
-                    Console::error(TAG, "Instance #%u not found", id);
-                    return 1;
-                }
+                Console::error(TAG, "Instance '%s' not found", args[1].c_str());
+                return 1;
+            }
 
-                std::string effectivePlayer = instance->playerName.empty()
-                    ? (_globalSettings.defaultPlayerName + " (default)")
-                    : instance->playerName;
+            std::string effectivePlayer = instance->playerName.empty()
+                ? (_globalSettings.defaultPlayerName + " (default)")
+                : instance->playerName;
 
-                if (args.size() == 2)
-                {
-                    Console::section("Instance #%u Settings (%s)", id, instance->name.c_str());
-                    Console::plain("  name       = %s", instance->name.c_str());
-                    Console::plain("  memory     = %d", instance->maxMemoryMb);
-                    Console::plain("  player     = %s", effectivePlayer.c_str());
-                    Console::plain("  mc         = %s", instance->minecraftVersion.c_str());
-                    Console::plain("  loader     = %s", ModLoaderHandler::loaderTypeToString(instance->loaderType).c_str());
-                    Console::plain("  loader_ver = %s", instance->loaderVersion.c_str());
-                    Console::plain("  dir        = %s", instance->gameDirectory.string().c_str());
-                    Console::plain("");
-                    Console::plain("Usage: edit <id> <name|memory|player|mc|loader|loader_ver> <value>");
-                    return 0;
-                }
+            if (args.size() == 2)
+            {
+                Console::section("Instance #%u Settings (%s)", instance->id, instance->name.c_str());
+                Console::plain("  name       = %s", instance->name.c_str());
+                Console::plain("  memory     = %d", instance->maxMemoryMb);
+                Console::plain("  player     = %s", effectivePlayer.c_str());
+                Console::plain("  mc         = %s", instance->minecraftVersion.c_str());
+                Console::plain("  loader     = %s", ModLoaderHandler::loaderTypeToString(instance->loaderType).c_str());
+                Console::plain("  loader_ver = %s", instance->loaderVersion.c_str());
+                Console::plain("  dir        = %s", instance->gameDirectory.string().c_str());
+                Console::plain("");
+                Console::plain("Usage: edit <id|name> <name|memory|player|mc|loader|loader_ver> <value>");
+                return 0;
+            }
 
-                const std::string& field = args[2];
-                if (args.size() == 3)
-                {
-                    if (field == "name")
-                        Console::plain("  name = %s", instance->name.c_str());
-                    else if (field == "memory")
-                        Console::plain("  memory = %d", instance->maxMemoryMb);
-                    else if (field == "player")
-                        Console::plain("  player = %s", effectivePlayer.c_str());
-                    else if (field == "mc")
-                        Console::plain("  mc = %s", instance->minecraftVersion.c_str());
-                    else if (field == "loader")
-                        Console::plain("  loader = %s", ModLoaderHandler::loaderTypeToString(instance->loaderType).c_str());
-                    else if (field == "loader_ver")
-                        Console::plain("  loader_ver = %s", instance->loaderVersion.c_str());
-                    else
-                    {
-                        Console::error(TAG, "Unknown field '%s'", field.c_str());
-                        return 1;
-                    }
-                    Console::plain("Usage: edit <id> %s <value>", field.c_str());
-                    return 0;
-                }
-
-                InstanceConfig updated = *instance;
-                std::string value = args[3];
-                for (std::size_t i = 4; i < args.size(); ++i)
-                    value += " " + args[i];
-
-                if (field == "name")
-                    updated.name = value;
-                else if (field == "memory")
-                    updated.maxMemoryMb = std::stoi(value);
-                else if (field == "player")
-                    updated.playerName = value;
-                else if (field == "mc")
-                    updated.minecraftVersion = value;
-                else if (field == "loader")
-                    updated.loaderType = parseLoaderType(value);
-                else if (field == "loader_ver")
-                    updated.loaderVersion = value;
+            const std::string& field = args[2];
+            if (args.size() == 3)
+            {
+                if (field == "name") Console::plain("  name = %s", instance->name.c_str());
+                else if (field == "memory" || field == "ram") Console::plain("  memory = %d", instance->maxMemoryMb);
+                else if (field == "player" || field == "username") Console::plain("  player = %s", effectivePlayer.c_str());
+                else if (field == "mc" || field == "version") Console::plain("  mc = %s", instance->minecraftVersion.c_str());
+                else if (field == "loader") Console::plain("  loader = %s", ModLoaderHandler::loaderTypeToString(instance->loaderType).c_str());
+                else if (field == "loader_ver") Console::plain("  loader_ver = %s", instance->loaderVersion.c_str());
                 else
                 {
                     Console::error(TAG, "Unknown field '%s'", field.c_str());
                     return 1;
                 }
-
-                if (!_instances.saveInstance(updated))
-                {
-                    Console::error(TAG, "Failed to save instance #%u", id);
-                    return 1;
-                }
-                _instances.loadAll();
-                Console::success("Updated instance #%u (%s = %s)", id, field.c_str(), value.c_str());
+                Console::plain("Usage: edit %s %s <value>", args[1].c_str(), field.c_str());
                 return 0;
             }
-            catch (const std::exception& e)
-            {
-                Console::error(TAG, "Edit failed: %s", e.what());
-                return 1;
-            }
+
+            return editInstance(instance->id, field, joinArgs(args, 3)) ? 0 : 1;
         }
 
         if (command == "import")
@@ -595,17 +731,11 @@ namespace irmh
             for (std::size_t i = 1; i < args.size(); ++i)
             {
                 if (args[i] == "-t" && i + 1 < args.size())
-                {
                     typeFilter = args[++i];
-                }
                 else if (args[i] == "-Ss")
-                {
                     continue;
-                }
                 else
-                {
                     queryTerms.push_back(args[i]);
-                }
             }
 
             if (queryTerms.empty())
@@ -618,115 +748,108 @@ namespace irmh
             return 0;
         }
 
+        if (command == "mods")
+        {
+            if (args.size() < 2)
+            {
+                Console::error(TAG, "Usage: mods <id|name> [list | disable|remove <mod> | enable <mod>]");
+                return 1;
+            }
+            auto instance = resolveInstanceTarget(_instances, args[1]);
+            if (!instance.has_value())
+            {
+                Console::error(TAG, "Instance '%s' not found", args[1].c_str());
+                return 1;
+            }
+            std::vector<std::string> subArgs(args.begin() + 2, args.end());
+            return manageInstanceMods(instance->id, subArgs) ? 0 : 1;
+        }
+
         if (command == "check")
         {
             if (args.size() < 2)
             {
-                Console::error(TAG, "Usage: check <id>");
+                Console::error(TAG, "Usage: check <id|name>");
                 return 1;
             }
-            try
+            auto instance = resolveInstanceTarget(_instances, args[1]);
+            if (!instance.has_value())
             {
-                std::uint32_t id = static_cast<std::uint32_t>(std::stoul(args[1]));
-                auto instance = _instances.getInstanceById(id);
-                if (!instance.has_value())
-                {
-                    Console::error(TAG, "Instance #%u not found", id);
-                    return 1;
-                }
-                ModCompatChecker::verifyAndResolveInstanceMods(*instance);
-                return 0;
-            }
-            catch (...)
-            {
-                Console::error(TAG, "Invalid instance ID: %s", args[1].c_str());
+                Console::error(TAG, "Instance '%s' not found", args[1].c_str());
                 return 1;
             }
+            ModCompatChecker::verifyAndResolveInstanceMods(*instance);
+            return 0;
         }
 
-                if (command == "update")
+        if (command == "update")
         {
             if (args.size() < 2)
             {
-                Console::error(TAG, "Usage: update <id> [target_mc_version]");
+                Console::error(TAG, "Usage: update <id|name> [target_mc_version]");
                 return 1;
             }
-            try
+            auto instance = resolveInstanceTarget(_instances, args[1]);
+            if (!instance.has_value())
             {
-                std::uint32_t id = static_cast<std::uint32_t>(std::stoul(args[1]));
-                std::string targetMcVersion = (args.size() >= 3) ? args[2] : "";
-                auto instance = _instances.getInstanceById(id);
-                if (!instance.has_value())
-                {
-                    Console::error(TAG, "Instance #%u not found", id);
-                    return 1;
-                }
+                Console::error(TAG, "Instance '%s' not found", args[1].c_str());
+                return 1;
+            }
 
-                bool updated = ModUpdater::updateInstanceMods(*instance, _downloads, targetMcVersion);
-                if (updated && !targetMcVersion.empty() && targetMcVersion != instance->minecraftVersion)
-                {
-                    InstanceConfig migrated = *instance;
-                    migrated.minecraftVersion = targetMcVersion;
-                    if (_instances.saveInstance(migrated))
-                    {
-                        _instances.loadAll();
-                        Console::success("Migrated instance #%u to Minecraft %s", id, targetMcVersion.c_str());
-                    }
-                }
-                return updated ? 0 : 1;
-            }
-            catch (...)
+            std::string targetMcVersion = (args.size() >= 3) ? args[2] : "";
+            bool updated = ModUpdater::updateInstanceMods(*instance, _downloads, targetMcVersion);
+            if (updated && !targetMcVersion.empty() && targetMcVersion != instance->minecraftVersion)
             {
-                Console::error(TAG, "Invalid instance ID: %s", args[1].c_str());
-                return 1;
+                InstanceConfig migrated = *instance;
+                migrated.minecraftVersion = targetMcVersion;
+                if (_instances.saveInstance(migrated))
+                {
+                    _instances.loadAll();
+                    Console::success("Migrated instance #%u to Minecraft %s", instance->id, targetMcVersion.c_str());
+                }
             }
+            return updated ? 0 : 1;
         }
 
         if (command == "launch")
         {
             if (args.size() < 2)
             {
-                Console::error(TAG, "Usage: launch <id>");
+                Console::error(TAG, "Usage: launch <id|name>");
                 return 1;
             }
-            try
+            auto instance = resolveInstanceTarget(_instances, args[1]);
+            if (!instance.has_value())
             {
-                std::uint32_t id = static_cast<std::uint32_t>(std::stoul(args[1]));
-                return launchInstance(id) ? 0 : 1;
-            }
-            catch (...)
-            {
-                Console::error(TAG, "Invalid instance ID: %s", args[1].c_str());
+                Console::error(TAG, "Instance '%s' not found", args[1].c_str());
                 return 1;
             }
+            return launchInstance(instance->id) ? 0 : 1;
         }
 
         if (command == "delete" || command == "rm")
         {
             if (args.size() < 2)
             {
-                Console::error(TAG, "Usage: delete <id>");
+                Console::error(TAG, "Usage: delete <id|name>");
                 return 1;
             }
-            try
+            auto instance = resolveInstanceTarget(_instances, args[1]);
+            if (!instance.has_value())
             {
-                std::uint32_t id = static_cast<std::uint32_t>(std::stoul(args[1]));
-                if (deleteInstance(id))
-                {
-                    Console::success("Deleted instance #%u", id);
-                    return 0;
-                }
-                Console::error(TAG, "Could not delete instance #%u", id);
+                Console::error(TAG, "Instance '%s' not found", args[1].c_str());
                 return 1;
             }
-            catch (...)
+            if (deleteInstance(instance->id))
             {
-                Console::error(TAG, "Invalid instance ID: %s", args[1].c_str());
-                return 1;
+                Console::success("Deleted instance #%u ('%s')", instance->id, instance->name.c_str());
+                return 0;
             }
+            Console::error(TAG, "Could not delete instance #%u", instance->id);
+            return 1;
         }
 
-                if (command == "account")
+        if (command == "account")
         {
             if (args.size() >= 4 && args[1] == "login")
             {

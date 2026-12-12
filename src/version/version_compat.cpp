@@ -20,6 +20,12 @@ namespace irmh
         return std::string(start, end);
     }
 
+    static bool hasSuffix(const std::string& s, const char* suffix)
+    {
+        std::size_t len = std::char_traits<char>::length(suffix);
+        return s.size() >= len && s.compare(s.size() - len, len, suffix) == 0;
+    }
+
     std::optional<Version> Version::parse(const std::string& versionText)
     {
         std::string cleaned = trimWhitespace(versionText);
@@ -104,50 +110,22 @@ namespace irmh
             CompareOperator op = CompareOperator::EQUAL;
             std::string versionPart = token;
 
-            if (token.rfind(">=", 0) == 0)
+            if (token.rfind(">=", 0) == 0)      { op = CompareOperator::GREATER_OR_EQUAL; versionPart = token.substr(2); }
+            else if (token.rfind("<=", 0) == 0) { op = CompareOperator::LESS_OR_EQUAL;    versionPart = token.substr(2); }
+            else if (token.rfind("!=", 0) == 0) { op = CompareOperator::NOT_EQUAL;        versionPart = token.substr(2); }
+            else if (token.rfind("==", 0) == 0) { op = CompareOperator::EQUAL;            versionPart = token.substr(2); }
+            else if (token[0] == '>')           { op = CompareOperator::GREATER;          versionPart = token.substr(1); }
+            else if (token[0] == '<')           { op = CompareOperator::LESS;             versionPart = token.substr(1); }
+            else if (token[0] == '=')           { op = CompareOperator::EQUAL;            versionPart = token.substr(1); }
+            else if (token[0] == '^')           { op = CompareOperator::CARET;            versionPart = token.substr(1); }
+            else if (token[0] == '~')           { op = CompareOperator::TILDE;            versionPart = token.substr(1); }
+
+            versionPart = trimWhitespace(versionPart);
+            if (hasSuffix(versionPart, ".x") || hasSuffix(versionPart, ".X") || hasSuffix(versionPart, ".*"))
             {
-                op = CompareOperator::GREATER_OR_EQUAL;
-                versionPart = token.substr(2);
-            }
-            else if (token.rfind("<=", 0) == 0)
-            {
-                op = CompareOperator::LESS_OR_EQUAL;
-                versionPart = token.substr(2);
-            }
-            else if (token.rfind("!=", 0) == 0)
-            {
-                op = CompareOperator::NOT_EQUAL;
-                versionPart = token.substr(2);
-            }
-            else if (token.rfind("==", 0) == 0)
-            {
-                op = CompareOperator::EQUAL;
-                versionPart = token.substr(2);
-            }
-            else if (token[0] == '>')
-            {
-                op = CompareOperator::GREATER;
-                versionPart = token.substr(1);
-            }
-            else if (token[0] == '<')
-            {
-                op = CompareOperator::LESS;
-                versionPart = token.substr(1);
-            }
-            else if (token[0] == '=')
-            {
-                op = CompareOperator::EQUAL;
-                versionPart = token.substr(1);
-            }
-            else if (token[0] == '^')
-            {
-                op = CompareOperator::CARET;
-                versionPart = token.substr(1);
-            }
-            else if (token[0] == '~')
-            {
-                op = CompareOperator::TILDE;
-                versionPart = token.substr(1);
+                versionPart = versionPart.substr(0, versionPart.size() - 2);
+                if (op == CompareOperator::EQUAL)
+                    op = CompareOperator::TILDE;
             }
 
             auto parsedVersion = Version::parse(versionPart);
@@ -162,18 +140,12 @@ namespace irmh
     {
         switch (op)
         {
-        case CompareOperator::EQUAL:
-            return candidate == targetVersion;
-        case CompareOperator::NOT_EQUAL:
-            return candidate != targetVersion;
-        case CompareOperator::LESS:
-            return candidate < targetVersion;
-        case CompareOperator::LESS_OR_EQUAL:
-            return candidate <= targetVersion;
-        case CompareOperator::GREATER:
-            return candidate > targetVersion;
-        case CompareOperator::GREATER_OR_EQUAL:
-            return candidate >= targetVersion;
+        case CompareOperator::EQUAL:            return candidate == targetVersion;
+        case CompareOperator::NOT_EQUAL:        return candidate != targetVersion;
+        case CompareOperator::LESS:             return candidate < targetVersion;
+        case CompareOperator::LESS_OR_EQUAL:    return candidate <= targetVersion;
+        case CompareOperator::GREATER:          return candidate > targetVersion;
+        case CompareOperator::GREATER_OR_EQUAL: return candidate >= targetVersion;
         case CompareOperator::CARET:
             return candidate >= targetVersion && candidate.major == targetVersion.major;
         case CompareOperator::TILDE:
@@ -192,13 +164,32 @@ namespace irmh
         if (!candidate.has_value())
             return false;
 
-        auto constraints = VersionConstraint::parseExpression(constraintExpression);
-        for (const auto& constraint : constraints)
+        std::size_t start = 0;
+        while (start <= constraintExpression.size())
         {
-            if (!constraint.isSatisfiedBy(*candidate))
-                return false;
+            std::size_t orPos = constraintExpression.find("||", start);
+            std::string branch = (orPos == std::string::npos)
+                ? constraintExpression.substr(start)
+                : constraintExpression.substr(start, orPos - start);
+
+            auto constraints = VersionConstraint::parseExpression(branch);
+            bool branchOk = true;
+            for (const auto& constraint : constraints)
+            {
+                if (!constraint.isSatisfiedBy(*candidate))
+                {
+                    branchOk = false;
+                    break;
+                }
+            }
+            if (branchOk)
+                return true;
+
+            if (orPos == std::string::npos)
+                break;
+            start = orPos + 2;
         }
-        return true;
+        return false;
     }
 
     CompatibilityReport CompatibilityResolver::resolvePackages(

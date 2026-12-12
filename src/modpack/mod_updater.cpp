@@ -25,6 +25,7 @@ namespace
 {
     constexpr const char* TAG = "ModUpdater";
     constexpr const char* USER_AGENT = "irmh-launcher/1.0 (github.com/irmh)";
+    constexpr const char* MODRINTH_API = "https://api.modrinth.com/v2";
 
     class Sha1
     {
@@ -204,7 +205,7 @@ namespace
     {
         std::string projectId;
         std::string versionId;
-        std::string dependencyType; // "required", "incompatible", "optional", "embedded"
+        std::string dependencyType;
     };
 
     struct CandidateVersion
@@ -226,7 +227,8 @@ namespace
         std::string currentVersionNumber;
         std::string currentSha1;
         std::filesystem::path currentJarPath;
-        std::vector<CandidateVersion> candidates; // ordered newest -> oldest
+        std::vector<std::filesystem::path> duplicateJarPaths;
+        std::vector<CandidateVersion> candidates;
     };
 
     struct SolveResult
@@ -236,13 +238,42 @@ namespace
         std::vector<std::string> conflictReasons;
     };
 
+    std::string resolveProjectIdFromVersion(
+        const std::string& versionId,
+        std::unordered_map<std::string, std::string>& versionToProjectCache)
+    {
+        if (versionId.empty())
+            return "";
+
+        auto it = versionToProjectCache.find(versionId);
+        if (it != versionToProjectCache.end())
+            return it->second;
+
+        std::string resolved;
+        auto resp = httpGet(std::string(MODRINTH_API) + "/version/" + versionId);
+        if (resp.has_value())
+        {
+            try
+            {
+                auto json = nlohmann::json::parse(*resp);
+                if (json.is_object() && json.contains("project_id") && json["project_id"].is_string())
+                    resolved = json["project_id"].get<std::string>();
+            }
+            catch (...) {}
+        }
+
+        versionToProjectCache[versionId] = resolved;
+        return resolved;
+    }
+
     void fetchCandidatesForNode(
         ModGraphNode& node,
         const std::string& loadersParam,
         const std::string& gameVerParam,
-        bool allowCurrentFallback)
+        bool allowCurrentFallback,
+        std::unordered_map<std::string, std::string>& versionToProjectCache)
     {
-        std::string url = "https://api.modrinth.com/v2/project/" + node.projectId +
+        std::string url = std::string(MODRINTH_API) + "/project/" + node.projectId +
                           "/version?loaders=" + loadersParam +
                           "&game_versions=" + gameVerParam +
                           "&include_changelog=false";
@@ -276,17 +307,28 @@ namespace
                     if (primaryFile->contains("hashes") && (*primaryFile)["hashes"].is_object())
                         cand.sha1 = (*primaryFile)["hashes"].value("sha1", "");
 
+                    if (!cand.versionId.empty())
+                        versionToProjectCache[cand.versionId] = node.projectId;
+
                     if (v.contains("dependencies") && v["dependencies"].is_array())
                     {
                         for (const auto& dep : v["dependencies"])
                         {
                             VersionDependency vd;
-                            vd.projectId = dep.contains("project_id") && dep["project_id"].is_string()
-                                ? dep["project_id"].get<std::string>() : "";
-                            vd.versionId = dep.contains("version_id") && dep["version_id"].is_string()
-                                ? dep["version_id"].get<std::string>() : "";
                             vd.dependencyType = dep.value("dependency_type", "");
-                            cand.dependencies.push_back(std::move(vd));
+                            if (vd.dependencyType != "required" && vd.dependencyType != "incompatible")
+                                continue;
+
+                            if (dep.contains("project_id") && dep["project_id"].is_string())
+                                vd.projectId = dep["project_id"].get<std::string>();
+                            if (dep.contains("version_id") && dep["version_id"].is_string())
+                                vd.versionId = dep["version_id"].get<std::string>();
+
+                            if (vd.projectId.empty() && !vd.versionId.empty())
+                                vd.projectId = resolveProjectIdFromVersion(vd.versionId, versionToProjectCache);
+
+                            if (!vd.projectId.empty())
+                                cand.dependencies.push_back(std::move(vd));
                         }
                     }
 
@@ -302,25 +344,28 @@ namespace
 
         if (allowCurrentFallback && !node.isNewDependency)
         {
-            bool hasCurrent = false;
-            for (const auto& c : node.candidates)
-            {
-                if (c.versionId == node.currentVersionId)
-                {
-                    hasCurrent = true;
-                    break;
-                }
-            }
+            bool hasCurrent = std::any_of(
+                node.candidates.begin(), node.candidates.end(),
+                [&](const CandidateVersion& c) { return c.versionId == node.currentVersionId; }
+            );
             if (!hasCurrent)
             {
-                CandidateVersion currentFallback;
-                currentFallback.versionId = node.currentVersionId;
-                currentFallback.versionNumber = node.currentVersionNumber + " (current)";
-                currentFallback.fileName = node.currentJarPath.filename().string();
-                currentFallback.sha1 = node.currentSha1;
-                node.candidates.push_back(std::move(currentFallback));
+                CandidateVersion fallback;
+                fallback.versionId = node.currentVersionId;
+                fallback.versionNumber = node.currentVersionNumber + " (current)";
+                fallback.fileName = node.currentJarPath.filename().string();
+                fallback.sha1 = node.currentSha1;
+                node.candidates.push_back(std::move(fallback));
             }
         }
+    }
+
+    bool candidateHasVersion(const ModGraphNode& node, const std::string& versionId)
+    {
+        return std::any_of(
+            node.candidates.begin(), node.candidates.end(),
+            [&](const CandidateVersion& c) { return c.versionId == versionId; }
+        );
     }
 
     bool checkPairwiseConsistency(
@@ -363,17 +408,22 @@ namespace
                 }
                 if (!dep.versionId.empty())
                 {
+                    const auto& depNode = nodes.at(dep.projectId);
                     auto assignedIt = assigned.find(dep.projectId);
                     if (assignedIt != assigned.end())
                     {
-                        const auto& depNode = nodes.at(dep.projectId);
-                        const auto& depVer = depNode.candidates[assignedIt->second];
-                        if (depVer.versionId != dep.versionId)
+                        if (depNode.candidates[assignedIt->second].versionId != dep.versionId)
                         {
                             if (outReason)
                                 *outReason = modA.displayName + " requires exact version " + dep.versionId + " of " + depNode.displayName;
                             return false;
                         }
+                    }
+                    else if (!candidateHasVersion(depNode, dep.versionId))
+                    {
+                        if (outReason)
+                            *outReason = modA.displayName + " requires version " + dep.versionId + " of " + depNode.displayName + " (not available for target MC/loader)";
+                        return false;
                     }
                 }
             }
@@ -426,8 +476,7 @@ namespace
             std::string curr = q.front();
             q.pop();
 
-            const auto& node = nodes.at(curr);
-            for (const auto& cand : node.candidates)
+            for (const auto& cand : nodes.at(curr).candidates)
             {
                 for (const auto& dep : cand.dependencies)
                 {
@@ -452,7 +501,6 @@ namespace
     {
         SolveResult result;
 
-        // Fail fast if any active mod has 0 compatible versions for the target MC version
         for (const auto& projId : activeProjects)
         {
             const auto& node = nodes.at(projId);
@@ -465,14 +513,40 @@ namespace
             }
         }
 
+        std::unordered_map<std::string, std::vector<std::size_t>> domains;
+        std::unordered_map<std::string, std::size_t> emptyAssigned;
+        for (const auto& projId : activeProjects)
+        {
+            const auto& node = nodes.at(projId);
+            auto& dom = domains[projId];
+            for (std::size_t i = 0; i < node.candidates.size(); ++i)
+            {
+                std::string reason;
+                if (checkPairwiseConsistency(node, node.candidates[i], activeProjects, emptyAssigned, nodes, &reason))
+                {
+                    dom.push_back(i);
+                }
+                else if (result.conflictReasons.size() < 12 && !reason.empty())
+                {
+                    if (std::find(result.conflictReasons.begin(), result.conflictReasons.end(), reason) ==
+                        result.conflictReasons.end())
+                    {
+                        result.conflictReasons.push_back(reason);
+                    }
+                }
+            }
+            if (dom.empty())
+                return result;
+        }
+
         std::vector<std::string> order(activeProjects.begin(), activeProjects.end());
         std::sort(order.begin(), order.end(), [&](const std::string& a, const std::string& b) {
-            return nodes.at(a).candidates.size() < nodes.at(b).candidates.size();
+            return domains[a].size() < domains[b].size();
         });
 
         std::unordered_map<std::string, std::size_t> assigned;
         std::size_t visitedStates = 0;
-        constexpr std::size_t MAX_STATES = 30000;
+        constexpr std::size_t MAX_STATES = 50000;
 
         auto backtrack = [&](auto&& self, std::size_t depth) -> bool
         {
@@ -484,12 +558,12 @@ namespace
             const std::string& projId = order[depth];
             const auto& node = nodes.at(projId);
 
-            for (std::size_t i = 0; i < node.candidates.size(); ++i)
+            for (std::size_t idx : domains[projId])
             {
                 std::string reason;
-                if (checkPairwiseConsistency(node, node.candidates[i], activeProjects, assigned, nodes, &reason))
+                if (checkPairwiseConsistency(node, node.candidates[idx], activeProjects, assigned, nodes, &reason))
                 {
-                    assigned[projId] = i;
+                    assigned[projId] = idx;
                     if (self(self, depth + 1))
                         return true;
                     assigned.erase(projId);
@@ -508,8 +582,37 @@ namespace
 
         if (backtrack(backtrack, 0))
         {
+            // Keep only installed mods and new dependencies transitively required by chosen versions
+            std::unordered_set<std::string> needed;
+            std::queue<std::string> q;
+            for (const auto& [projId, idx] : assigned)
+            {
+                if (!nodes.at(projId).isNewDependency)
+                {
+                    needed.insert(projId);
+                    q.push(projId);
+                }
+            }
+            while (!q.empty())
+            {
+                std::string curr = q.front();
+                q.pop();
+                const auto& chosenCand = nodes.at(curr).candidates[assigned.at(curr)];
+                for (const auto& dep : chosenCand.dependencies)
+                {
+                    if (dep.dependencyType == "required" &&
+                        assigned.count(dep.projectId) &&
+                        !needed.count(dep.projectId))
+                    {
+                        needed.insert(dep.projectId);
+                        q.push(dep.projectId);
+                    }
+                }
+            }
+
             result.solved = true;
-            result.chosenIndex = std::move(assigned);
+            for (const auto& projId : needed)
+                result.chosenIndex[projId] = assigned.at(projId);
         }
         return result;
     }
@@ -548,6 +651,9 @@ namespace
             const auto& node = nodes.at(projId);
             const auto& target = node.candidates[idx];
 
+            for (const auto& dupJar : node.duplicateJarPaths)
+                oldJarsToRemove.push_back(dupJar);
+
             if (!node.isNewDependency &&
                 (target.versionId == node.currentVersionId || target.sha1 == node.currentSha1))
             {
@@ -558,22 +664,37 @@ namespace
                 continue;
 
             std::filesystem::path destPath = modsDir / target.fileName;
+            std::filesystem::path disabledPath = destPath;
+            disabledPath += ".disabled";
+
+            std::error_code ec;
+            if (!std::filesystem::exists(destPath, ec) &&
+                std::filesystem::exists(disabledPath, ec) && !ec &&
+                std::filesystem::file_size(disabledPath, ec) > 0)
+            {
+                std::filesystem::rename(disabledPath, destPath, ec);
+                if (!ec)
+                {
+                    irmh::Console::info(TAG, "Re-enabled previously disabled mod: %s", target.fileName.c_str());
+                    if (!node.isNewDependency && destPath != node.currentJarPath)
+                        oldJarsToRemove.push_back(node.currentJarPath);
+                    continue;
+                }
+            }
+
             downloads.push_back({target.downloadUrl, destPath, false});
             if (!node.isNewDependency && destPath != node.currentJarPath)
                 oldJarsToRemove.push_back(node.currentJarPath);
         }
 
-        if (downloads.empty())
+        if (!downloads.empty())
         {
-            irmh::Console::success("All active Modrinth mods are already at their optimal compatible versions!");
-            return true;
-        }
-
-        irmh::Console::step("Downloading %zu mod file(s)...", downloads.size());
-        if (!downloadHandler.downloadBatchAndWait(downloads, "mod updates"))
-        {
-            irmh::Console::error(TAG, "One or more mod downloads failed; old jars were kept.");
-            return false;
+            irmh::Console::step("Downloading %zu mod file(s)...", downloads.size());
+            if (!downloadHandler.downloadBatchAndWait(downloads, "mod updates"))
+            {
+                irmh::Console::error(TAG, "One or more mod downloads failed; old jars were kept.");
+                return false;
+            }
         }
 
         for (const auto& oldJar : oldJarsToRemove)
@@ -582,7 +703,11 @@ namespace
             std::filesystem::remove(oldJar, ec);
         }
 
-        irmh::Console::success("Applied %zu mod update/install(s) cleanly!", downloads.size());
+        if (downloads.empty() && oldJarsToRemove.empty())
+            irmh::Console::success("All active Modrinth mods are already at their optimal compatible versions!");
+        else
+            irmh::Console::success("Applied %zu mod update/install(s) cleanly!", downloads.size());
+
         return true;
     }
 }
@@ -609,20 +734,15 @@ namespace irmh
         if (isMigration)
         {
             Console::section("Migrating '%s' from MC %s -> MC %s (%s)",
-                             instance.name.c_str(),
-                             instance.minecraftVersion.c_str(),
-                             effectiveMcVersion.c_str(),
-                             loaderName.c_str());
+                             instance.name.c_str(), instance.minecraftVersion.c_str(),
+                             effectiveMcVersion.c_str(), loaderName.c_str());
         }
         else
         {
             Console::section("Updating mods in '%s' (MC %s / %s)",
-                             instance.name.c_str(),
-                             effectiveMcVersion.c_str(),
-                             loaderName.c_str());
+                             instance.name.c_str(), effectiveMcVersion.c_str(), loaderName.c_str());
         }
 
-        // 1. Hash local .jar files and batch-identify via Modrinth
         std::unordered_map<std::string, std::filesystem::path> sha1ToJar;
         std::vector<std::string> hashes;
         std::error_code ec;
@@ -648,7 +768,7 @@ namespace irmh
 
         Console::step("Identifying %zu local mod(s) via Modrinth batch hash API...", hashes.size());
         nlohmann::json batchReq = {{"hashes", hashes}, {"algorithm", "sha1"}};
-        auto batchRespOpt = httpPostJson("https://api.modrinth.com/v2/version_files", batchReq.dump());
+        auto batchRespOpt = httpPostJson(std::string(MODRINTH_API) + "/version_files", batchReq.dump());
         if (!batchRespOpt.has_value())
         {
             Console::error(TAG, "Failed to query Modrinth /v2/version_files");
@@ -666,16 +786,23 @@ namespace irmh
                 if (!verObj.is_object() || !verObj.contains("project_id"))
                     continue;
 
+                std::string projId = verObj["project_id"].get<std::string>();
+                if (auto existing = nodes.find(projId); existing != nodes.end())
+                {
+                    existing->second.duplicateJarPaths.push_back(sha1ToJar[hash]);
+                    continue;
+                }
+
                 ModGraphNode node;
-                node.projectId = verObj["project_id"].get<std::string>();
+                node.projectId = projId;
                 node.isNewDependency = false;
                 node.currentVersionId = verObj.value("id", "");
                 node.currentVersionNumber = verObj.value("version_number", "unknown");
                 node.currentSha1 = hash;
                 node.currentJarPath = sha1ToJar[hash];
                 node.displayName = node.currentJarPath.stem().string();
-                fetchQueue.push(node.projectId);
-                nodes[node.projectId] = std::move(node);
+                fetchQueue.push(projId);
+                nodes[projId] = std::move(node);
             }
         }
         catch (const std::exception& err)
@@ -690,10 +817,10 @@ namespace irmh
             return true;
         }
 
-        // 2. BFS fetch candidates + auto-discover any missing required dependencies on Modrinth
-        Console::step("Fetching candidate versions & auto-discovering missing dependencies...");
+        Console::step("Fetching candidate versions & discovering required dependencies...");
         std::string loadersParam = urlEncode("[\"" + loaderName + "\"]");
         std::string gameVerParam = urlEncode("[\"" + effectiveMcVersion + "\"]");
+        std::unordered_map<std::string, std::string> versionToProjectCache;
         std::size_t discoveredDepsCount = 0;
 
         while (!fetchQueue.empty())
@@ -702,13 +829,11 @@ namespace irmh
             fetchQueue.pop();
 
             auto& node = nodes.at(projId);
-            fetchCandidatesForNode(node, loadersParam, gameVerParam, !isMigration);
+            fetchCandidatesForNode(node, loadersParam, gameVerParam, !isMigration, versionToProjectCache);
 
-            // Inspect required dependencies of the newest candidates; enqueue any missing project
-            std::size_t inspectLimit = std::min<std::size_t>(node.candidates.size(), 3);
-            for (std::size_t i = 0; i < inspectLimit; ++i)
+            for (const auto& cand : node.candidates)
             {
-                for (const auto& dep : node.candidates[i].dependencies)
+                for (const auto& dep : cand.dependencies)
                 {
                     if (dep.dependencyType == "required" &&
                         !dep.projectId.empty() &&
@@ -729,10 +854,12 @@ namespace irmh
         if (discoveredDepsCount > 0)
             Console::info(TAG, "Auto-discovered %zu missing required dependency project(s) from Modrinth", discoveredDepsCount);
 
-        // 3. Solve full dependency & conflict graph
         std::unordered_set<std::string> allProjects;
-        for (const auto& [projId, _] : nodes)
-            allProjects.insert(projId);
+        for (const auto& [projId, node] : nodes)
+        {
+            if (!node.isNewDependency || !node.candidates.empty())
+                allProjects.insert(projId);
+        }
 
         Console::step("Solving dependency & conflict graph (%zu total nodes)...", allProjects.size());
         SolveResult fullSolution = solveVersionGraph(nodes, allProjects, effectiveMcVersion);
@@ -748,16 +875,13 @@ namespace irmh
                 {
                     ++changeCount;
                     Console::plain("  \033[1;36m+\033[0m %-34s \033[1;36m%s (new required dependency)\033[0m",
-                                   node.displayName.c_str(),
-                                   chosen.versionNumber.c_str());
+                                   node.displayName.c_str(), chosen.versionNumber.c_str());
                 }
                 else if (chosen.versionId != node.currentVersionId)
                 {
                     ++changeCount;
                     Console::plain("  \033[1;32m^\033[0m %-34s %s -> \033[1;32m%s\033[0m",
-                                   node.displayName.c_str(),
-                                   node.currentVersionNumber.c_str(),
-                                   chosen.versionNumber.c_str());
+                                   node.displayName.c_str(), node.currentVersionNumber.c_str(), chosen.versionNumber.c_str());
                 }
             }
 
@@ -780,7 +904,6 @@ namespace irmh
             return applyPlan(instance, downloadHandler, nodes, fullSolution.chosenIndex, {});
         }
 
-        // 4. Unsatisfiable full graph: find verified disable options (only disabling installed mods)
         Console::warn(TAG, "Could not find a single version set compatible with all mods simultaneously:");
         for (const auto& reason : fullSolution.conflictReasons)
             Console::plain("    ! %s", reason.c_str());
@@ -829,10 +952,7 @@ namespace irmh
                 const auto& opt = options[i];
                 const auto& modNode = nodes.at(opt.disabledProjectId);
                 Console::plain("  [%zu] Disable \033[1;33m%s\033[0m -> resolves all conflicts (%zu/%zu remaining at latest)",
-                               i + 1,
-                               modNode.displayName.c_str(),
-                               opt.latestScore,
-                               opt.solution.chosenIndex.size());
+                               i + 1, modNode.displayName.c_str(), opt.latestScore, opt.solution.chosenIndex.size());
             }
         }
         else

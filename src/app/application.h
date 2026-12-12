@@ -36,6 +36,7 @@ namespace irmh
         bool editInstance(std::uint32_t instanceId, const std::string& field, const std::string& value);
         bool deleteInstance(std::uint32_t instanceId);
         bool launchInstance(std::uint32_t instanceId);
+        bool manageInstanceMods(std::uint32_t instanceId, const std::vector<std::string>& subArgs);
         void searchModrinthInteractive(const std::string& query, const std::string& projectTypeFilter = "");
         void listInstances() const;
         void printConfig() const;
