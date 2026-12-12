@@ -5,6 +5,7 @@
 #include "minecraft/minecraft_manager.h"
 
 #include <filesystem>
+#include <functional>
 #include <string>
 
 namespace irmh
@@ -29,7 +30,9 @@ namespace irmh
             const ResolvedMinecraftVersion& version,
             const std::filesystem::path& javaExecutable,
             const LaunchAccount& account,
-            bool hideTerminalDuringSession = true
+            bool hideTerminalDuringSession = true,
+            bool waitForProcessExit = false,
+            const std::function<void()>& onProcessStarted = nullptr
         );
     };
 }

@@ -50,12 +50,15 @@ export component InstancesPage inherits Rectangle {
 
     callback select(int);
     callback create();
+    callback import-pack();
     callback play(int);
+    callback open-modrinth();
     callback check-mods(int);
     callback update-mods(int);
     callback open-folder(int);
     callback remove(int);
     callback toggle-mod(int, string, bool);
+    callback remove-mod(int, string);
 
     property <bool> confirm-remove: false;
 
@@ -70,9 +73,10 @@ export component InstancesPage inherits Rectangle {
             spacing: 14px;
             HorizontalLayout {
                 height: 40px;
-                spacing: 10px;
+                spacing: 8px;
                 Text { text: "Instances"; font-size: 24px; font-weight: 700; color: Theme.text; vertical-alignment: center; horizontal-stretch: 1; }
-                Btn { label: "New"; glyph: Theme.ic-add; solid: true; clicked => { root.create(); } }
+                Btn { label: "Import"; glyph: Theme.ic-download; enabled: !root.busy; clicked => { root.import-pack(); } }
+                Btn { label: "New"; glyph: Theme.ic-add; solid: true; enabled: !root.busy; clicked => { root.create(); } }
             }
             if root.instances.length == 0 : Text {
                 text: "Nothing here yet. Create an instance or import a modpack.";
@@ -134,6 +138,7 @@ export component InstancesPage inherits Rectangle {
                         enabled: !root.game-running && !root.busy;
                         clicked => { root.play(root.selected.id); }
                     }
+                    Btn { label: "Add mods"; glyph: Theme.ic-add; enabled: !root.busy; clicked => { root.open-modrinth(); } }
                     Btn { label: "Check mods"; glyph: Theme.ic-check; enabled: !root.busy; clicked => { root.check-mods(root.selected.id); } }
                     Btn { label: "Update mods"; glyph: Theme.ic-download; enabled: !root.busy; clicked => { root.update-mods(root.selected.id); } }
                     Btn { label: "Folder"; glyph: Theme.ic-folder; clicked => { root.open-folder(root.selected.id); } }
@@ -158,7 +163,7 @@ export component InstancesPage inherits Rectangle {
                 SectionTitle { text: "Mods (\{root.mods.length})"; }
 
                 if root.mods.length == 0 : Text {
-                    text: "No mods in this instance.";
+                    text: "No mods in this instance. Click 'Add mods' to browse Modrinth.";
                     font-size: 13px;
                     color: Theme.text-dim;
                 }
@@ -171,7 +176,7 @@ export component InstancesPage inherits Rectangle {
                             height: 44px;
                             Rectangle { y: parent.height - 1px; height: 1px; background: Theme.line; }
                             HorizontalLayout {
-                                spacing: 16px;
+                                spacing: 14px;
                                 padding-left: 6px;
                                 padding-right: 6px;
                                 Text {
@@ -188,6 +193,21 @@ export component InstancesPage inherits Rectangle {
                                     Toggle {
                                         checked: m.enabled;
                                         toggled(on) => { root.toggle-mod(root.selected.id, m.file-name, on); }
+                                    }
+                                }
+                                Rectangle {
+                                    width: 28px;
+                                    height: 28px;
+                                    y: (parent.height - self.height) / 2;
+                                    background: del-ta.has-hover ? #d4625b33 : transparent;
+                                    Icon {
+                                        text: Theme.ic-delete;
+                                        size: 18px;
+                                        color: del-ta.has-hover ? Theme.danger : Theme.text-faint;
+                                    }
+                                    del-ta := TouchArea {
+                                        mouse-cursor: MouseCursor.pointer;
+                                        clicked => { root.remove-mod(root.selected.id, m.file-name); }
                                     }
                                 }
                             }

@@ -381,15 +381,29 @@ namespace irmh
             bool useLauncherAuthHook = true;
             if (!conflictingAuthMods.empty())
             {
-                Console::warn(TAG, "Found existing authlib mod(s) in mods/:");
+                std::vector<std::string> conflictingNames;
+                conflictingNames.reserve(conflictingAuthMods.size());
                 for (const auto& modPath : conflictingAuthMods)
-                    Console::plain("    - %s", modPath.filename().string().c_str());
+                    conflictingNames.push_back(modPath.filename().string());
 
-                std::cout << "\033[1;33m::\033[0m Disable conflicting authlib mod(s) and use IRMH launcher auth? [Y/n] ";
-                std::string userChoice;
-                std::getline(std::cin, userChoice);
+                bool shouldDisable = false;
+                if (_callbacks.promptDisableAuthlibMods)
+                {
+                    shouldDisable = _callbacks.promptDisableAuthlibMods(conflictingNames);
+                }
+                else
+                {
+                    Console::warn(TAG, "Found existing authlib mod(s) in mods/:");
+                    for (const auto& name : conflictingNames)
+                        Console::plain("    - %s", name.c_str());
 
-                if (userChoice.empty() || userChoice[0] == 'Y' || userChoice[0] == 'y')
+                    std::cout << "\033[1;33m::\033[0m Disable conflicting authlib mod(s) and use IRMH launcher auth? [Y/n] ";
+                    std::string userChoice;
+                    std::getline(std::cin, userChoice);
+                    shouldDisable = userChoice.empty() || userChoice[0] == 'Y' || userChoice[0] == 'y';
+                }
+
+                if (shouldDisable)
                 {
                     for (const auto& modPath : conflictingAuthMods)
                     {
@@ -432,12 +446,22 @@ namespace irmh
             account = LaunchAccount::createOffline(activePlayer);
         }
 
+        const bool hideTerminal = _callbacks.isGuiMode ? false : _globalSettings.hideTerminalOnLaunch;
+        const bool waitForExit = _callbacks.isGuiMode ? true : _globalSettings.hideTerminalOnLaunch;
+        const std::uint32_t launchedId = instance->id;
+
         return Launcher::launch(
             *instance,
             *resolvedVersion,
             *javaExecutable,
             account,
-            _globalSettings.hideTerminalOnLaunch
+            hideTerminal,
+            waitForExit,
+            [this, launchedId]()
+            {
+                if (_callbacks.onGameStarted)
+                    _callbacks.onGameStarted(launchedId);
+            }
         );
     }
 
@@ -946,5 +970,187 @@ namespace irmh
 
         Console::error(TAG, "Unknown command: '%s' (type 'help')", command.c_str());
         return 1;
+    }
+
+    void Application::setInteractionCallbacks(InteractionCallbacks callbacks)
+    {
+        _callbacks = std::move(callbacks);
+    }
+
+    bool Application::saveSettings(const GlobalLauncherSettings& newSettings)
+    {
+        _globalSettings = newSettings;
+        Console::setColorEnabled(_globalSettings.useColorOutput);
+        return LauncherConfigManager::save(_globalSettings);
+    }
+
+    std::optional<std::uint32_t> Application::importModpack(
+        const std::filesystem::path& mrpackPath,
+        const std::string& customName)
+    {
+        return _mrpackInstaller.installFromFile(
+            mrpackPath,
+            _globalSettings,
+            customName,
+            _callbacks.promptModCompatAction
+        );
+    }
+
+    std::vector<InstanceModEntry> Application::listInstanceMods(std::uint32_t instanceId) const
+    {
+        std::vector<InstanceModEntry> mods;
+        auto instance = _instances.getInstanceById(instanceId);
+        if (!instance.has_value())
+            return mods;
+
+        std::filesystem::path modsDir = instance->gameDirectory / "mods";
+        std::error_code ec;
+        if (!std::filesystem::exists(modsDir, ec))
+            return mods;
+
+        for (const auto& entry : std::filesystem::directory_iterator(modsDir, ec))
+        {
+            if (!entry.is_regular_file())
+                continue;
+
+            std::string fname = entry.path().filename().string();
+            bool isEnabled = fname.size() > 4 && fname.compare(fname.size() - 4, 4, ".jar") == 0;
+            bool isDisabled = fname.size() > 13 && fname.compare(fname.size() - 13, 13, ".jar.disabled") == 0;
+            if (!isEnabled && !isDisabled)
+                continue;
+
+            InstanceModEntry item;
+            item.path = entry.path();
+            item.displayName = isDisabled ? fname.substr(0, fname.size() - 9) : fname;
+            item.enabled = isEnabled;
+            item.sizeBytes = entry.file_size(ec);
+            mods.push_back(std::move(item));
+        }
+
+        std::sort(mods.begin(), mods.end(), [](const InstanceModEntry& a, const InstanceModEntry& b) {
+            std::string la = a.displayName;
+            std::string lb = b.displayName;
+            std::transform(la.begin(), la.end(), la.begin(), ::tolower);
+            std::transform(lb.begin(), lb.end(), lb.begin(), ::tolower);
+            return la < lb;
+        });
+
+        return mods;
+    }
+
+    bool Application::toggleInstanceMod(std::uint32_t instanceId, const std::string& modDisplayName, bool enable)
+    {
+        auto instance = _instances.getInstanceById(instanceId);
+        if (!instance.has_value())
+            return false;
+
+        std::filesystem::path modsDir = instance->gameDirectory / "mods";
+        std::filesystem::path enabledPath = modsDir / modDisplayName;
+        std::filesystem::path disabledPath = modsDir / (modDisplayName + ".disabled");
+        std::error_code ec;
+
+        if (enable)
+        {
+            if (std::filesystem::exists(enabledPath, ec))
+                return true;
+            if (!std::filesystem::exists(disabledPath, ec))
+                return false;
+            std::filesystem::rename(disabledPath, enabledPath, ec);
+            if (!ec)
+                Console::success("Enabled %s", modDisplayName.c_str());
+            return !ec;
+        }
+        else
+        {
+            if (std::filesystem::exists(disabledPath, ec))
+                return true;
+            if (!std::filesystem::exists(enabledPath, ec))
+                return false;
+            std::filesystem::rename(enabledPath, disabledPath, ec);
+            if (!ec)
+                Console::success("Disabled %s", modDisplayName.c_str());
+            return !ec;
+        }
+    }
+
+    bool Application::removeInstanceMod(std::uint32_t instanceId, const std::string& modDisplayName)
+    {
+        auto instance = _instances.getInstanceById(instanceId);
+        if (!instance.has_value())
+            return false;
+
+        std::filesystem::path modsDir = instance->gameDirectory / "mods";
+        std::error_code ec;
+        bool removed = false;
+        removed |= std::filesystem::remove(modsDir / modDisplayName, ec);
+        removed |= std::filesystem::remove(modsDir / (modDisplayName + ".disabled"), ec);
+        if (removed)
+            Console::success("Removed mod %s", modDisplayName.c_str());
+        return removed;
+    }
+
+    bool Application::checkInstanceMods(std::uint32_t instanceId)
+    {
+        auto instance = _instances.getInstanceById(instanceId);
+        if (!instance.has_value())
+        {
+            Console::error(TAG, "Instance #%u not found", instanceId);
+            return false;
+        }
+        return ModCompatChecker::verifyAndResolveInstanceMods(*instance, _callbacks.promptModCompatAction);
+    }
+
+    bool Application::updateInstanceMods(std::uint32_t instanceId, const std::string& targetMcVersion)
+    {
+        auto instance = _instances.getInstanceById(instanceId);
+        if (!instance.has_value())
+        {
+            Console::error(TAG, "Instance #%u not found", instanceId);
+            return false;
+        }
+
+        bool updated = ModUpdater::updateInstanceMods(
+            *instance,
+            _downloads,
+            targetMcVersion,
+            _callbacks.promptConfirmUpdatePlan,
+            _callbacks.promptUpdateConflict
+        );
+
+        if (updated && !targetMcVersion.empty() && targetMcVersion != instance->minecraftVersion)
+        {
+            InstanceConfig migrated = *instance;
+            migrated.minecraftVersion = targetMcVersion;
+            if (_instances.saveInstance(migrated))
+            {
+                _instances.loadAll();
+                Console::success("Migrated instance #%u to Minecraft %s", instance->id, targetMcVersion.c_str());
+            }
+        }
+        return updated;
+    }
+
+    bool Application::installModrinthProject(const ModrinthSearchHit& project, std::uint32_t instanceId)
+    {
+        if (project.projectType == "modpack")
+        {
+            auto mrpackPath = _modrinthClient.downloadModpackFile(project);
+            if (!mrpackPath.has_value())
+                return false;
+            return importModpack(*mrpackPath, project.title).has_value();
+        }
+
+        auto instance = _instances.getInstanceById(instanceId);
+        if (!instance.has_value())
+        {
+            Console::error(TAG, "Instance #%u not found", instanceId);
+            return false;
+        }
+
+        if (!_modrinthClient.installModIntoInstance(project, *instance))
+            return false;
+
+        ModCompatChecker::verifyAndResolveInstanceMods(*instance, _callbacks.promptModCompatAction);
+        return true;
     }
 }

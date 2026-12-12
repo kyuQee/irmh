@@ -22,6 +22,16 @@ export struct NewsItem {
     date: string,
 }
 
+export struct ModrinthItem {
+    project-id: string,
+    slug: string,
+    title: string,
+    description: string,
+    project-type: string,
+    author: string,
+    downloads: string,
+}
+
 // Mirrors GlobalLauncherSettings. `hide-on-launch` <-> hideTerminalOnLaunch.
 export struct LauncherSettings {
     default-player-name: string,
@@ -33,12 +43,6 @@ export struct LauncherSettings {
 }
 
 // One generic modal serves all four blocking prompts from the backend.
-// Button 0 is the primary action. The UI answers with (button, option).
-//
-//  onPromptDisableAuthlibMods    buttons: ["Disable and use launcher's", "Keep modpack's"]
-//  onPromptModCompatAction       buttons: ["Disable", "Keep", "Abort"]
-//  onPromptConfirmUpdatePlan     buttons: ["Apply", "Cancel"]
-//  onPromptUpdateConflict        buttons: ["Use selected", "Skip", "Force latest"], selectable: true
 export struct PromptData {
     visible: bool,
     title: string,

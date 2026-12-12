@@ -4,6 +4,7 @@
 #include "config/launcher_config.h"
 #include "download/download_handler.h"
 #include "instance/instance_manager.h"
+#include "modpack/mod_compat_checker.h"
 
 #include <cstdint>
 #include <filesystem>
@@ -20,7 +21,8 @@ namespace irmh
         std::optional<std::uint32_t> installFromFile(
             const std::filesystem::path& mrpackFilePath,
             const GlobalLauncherSettings& globalSettings,
-            const std::string& customInstanceName = ""
+            const std::string& customInstanceName = "",
+            const ModCompatPromptCallback& compatPromptCallback = nullptr
         );
 
     private:

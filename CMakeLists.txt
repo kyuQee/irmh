@@ -121,7 +121,9 @@ endif()
 # ==========================================
 
 if(IRMH_BUILD_GUI)
-    add_executable(irmh src/main.cpp)
+    add_executable(irmh src/main.cpp
+    src/gui/gui_controller.h
+    src/gui/gui_controller.cpp)
     slint_target_sources(irmh ui/main-window.slint)
     target_link_libraries(irmh PRIVATE
             irmh_core

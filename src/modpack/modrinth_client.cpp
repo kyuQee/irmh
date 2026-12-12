@@ -164,9 +164,9 @@ namespace irmh
             for (const auto& file : version["files"])
             {
                 if (file.value("primary", false))
-                    return file;
+                    return std::make_optional<nlohmann::json>(file);
             }
-            return version["files"][0];
+            return std::make_optional<nlohmann::json>(version["files"][0]);
         };
 
         std::queue<PendingMod> pending;

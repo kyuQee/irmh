@@ -13,6 +13,7 @@ namespace irmh
     std::ofstream Console::_logFile;
     bool Console::_colorEnabled = true;
     bool Console::_debugStdoutEnabled = false;
+    Console::LogListener Console::_logListener = nullptr;
 
     namespace
     {
@@ -51,6 +52,23 @@ namespace irmh
     {
         std::lock_guard lock(_logMutex);
         _debugStdoutEnabled = enabled;
+    }
+
+    void Console::setLogListener(LogListener listener)
+    {
+        std::lock_guard lock(_logMutex);
+        _logListener = std::move(listener);
+    }
+
+    void Console::notifyListener(const char* level, const std::string& message)
+    {
+        LogListener listenerCopy;
+        {
+            std::lock_guard lock(_logMutex);
+            listenerCopy = _logListener;
+        }
+        if (listenerCopy)
+            listenerCopy(level, message);
     }
 
     bool Console::initializeFileLogging(const std::filesystem::path& logsDirectory)
@@ -113,13 +131,16 @@ namespace irmh
         std::string message = formatString(format, args);
         va_end(args);
 
-        std::lock_guard lock(_logMutex);
-        if (_colorEnabled)
-            std::printf("%s::%s %s%s%s\n", COLOR_BLUE, COLOR_RESET, COLOR_BOLD, message.c_str(), COLOR_RESET);
-        else
-            std::printf(":: %s\n", message.c_str());
+        {
+            std::lock_guard lock(_logMutex);
+            if (_colorEnabled)
+                std::printf("%s::%s %s%s%s\n", COLOR_BLUE, COLOR_RESET, COLOR_BOLD, message.c_str(), COLOR_RESET);
+            else
+                std::printf(":: %s\n", message.c_str());
 
-        writeToLogFile("INFO", "CLI", message);
+            writeToLogFile("INFO", "CLI", message);
+        }
+        notifyListener("INFO", message);
     }
 
     void Console::step(const char* format, ...)
@@ -129,13 +150,16 @@ namespace irmh
         std::string message = formatString(format, args);
         va_end(args);
 
-        std::lock_guard lock(_logMutex);
-        if (_colorEnabled)
-            std::printf("%s==>%s %s\n", COLOR_GREEN, COLOR_RESET, message.c_str());
-        else
-            std::printf("==> %s\n", message.c_str());
+        {
+            std::lock_guard lock(_logMutex);
+            if (_colorEnabled)
+                std::printf("%s==>%s %s\n", COLOR_GREEN, COLOR_RESET, message.c_str());
+            else
+                std::printf("==> %s\n", message.c_str());
 
-        writeToLogFile("INFO", "CLI", message);
+            writeToLogFile("INFO", "CLI", message);
+        }
+        notifyListener("STEP", message);
     }
 
     void Console::success(const char* format, ...)
@@ -145,13 +169,16 @@ namespace irmh
         std::string message = formatString(format, args);
         va_end(args);
 
-        std::lock_guard lock(_logMutex);
-        if (_colorEnabled)
-            std::printf("%s[OK]%s %s\n", COLOR_GREEN, COLOR_RESET, message.c_str());
-        else
-            std::printf("[OK] %s\n", message.c_str());
+        {
+            std::lock_guard lock(_logMutex);
+            if (_colorEnabled)
+                std::printf("%s[OK]%s %s\n", COLOR_GREEN, COLOR_RESET, message.c_str());
+            else
+                std::printf("[OK] %s\n", message.c_str());
 
-        writeToLogFile("INFO", "CLI", message);
+            writeToLogFile("INFO", "CLI", message);
+        }
+        notifyListener("OK", message);
     }
 
     void Console::plain(const char* format, ...)
@@ -184,13 +211,16 @@ namespace irmh
         std::string message = formatString(format, args);
         va_end(args);
 
-        std::lock_guard lock(_logMutex);
-        if (_colorEnabled)
-            std::printf("%s ->%s %s\n", COLOR_CYAN, COLOR_RESET, message.c_str());
-        else
-            std::printf(" -> %s\n", message.c_str());
+        {
+            std::lock_guard lock(_logMutex);
+            if (_colorEnabled)
+                std::printf("%s ->%s %s\n", COLOR_CYAN, COLOR_RESET, message.c_str());
+            else
+                std::printf(" -> %s\n", message.c_str());
 
-        writeToLogFile("INFO", tag, message);
+            writeToLogFile("INFO", tag, message);
+        }
+        notifyListener("INFO", message);
     }
 
     void Console::warn(const char* tag, const char* format, ...)
@@ -200,13 +230,16 @@ namespace irmh
         std::string message = formatString(format, args);
         va_end(args);
 
-        std::lock_guard lock(_logMutex);
-        if (_colorEnabled)
-            std::printf("%s==> WARNING:%s %s\n", COLOR_YELLOW, COLOR_RESET, message.c_str());
-        else
-            std::printf("==> WARNING: %s\n", message.c_str());
+        {
+            std::lock_guard lock(_logMutex);
+            if (_colorEnabled)
+                std::printf("%s==> WARNING:%s %s\n", COLOR_YELLOW, COLOR_RESET, message.c_str());
+            else
+                std::printf("==> WARNING: %s\n", message.c_str());
 
-        writeToLogFile("WARN", tag, message);
+            writeToLogFile("WARN", tag, message);
+        }
+        notifyListener("WARN", message);
     }
 
     void Console::error(const char* tag, const char* format, ...)
@@ -216,13 +249,16 @@ namespace irmh
         std::string message = formatString(format, args);
         va_end(args);
 
-        std::lock_guard lock(_logMutex);
-        if (_colorEnabled)
-            std::printf("%s==> ERROR:%s %s\n", COLOR_RED, COLOR_RESET, message.c_str());
-        else
-            std::printf("==> ERROR: %s\n", message.c_str());
+        {
+            std::lock_guard lock(_logMutex);
+            if (_colorEnabled)
+                std::printf("%s==> ERROR:%s %s\n", COLOR_RED, COLOR_RESET, message.c_str());
+            else
+                std::printf("==> ERROR: %s\n", message.c_str());
 
-        writeToLogFile("ERROR", tag, message);
+            writeToLogFile("ERROR", tag, message);
+        }
+        notifyListener("ERROR", message);
     }
 
     void Console::debug(const char* tag, const char* format, ...)

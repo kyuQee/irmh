@@ -5,25 +5,60 @@
 #include "download/download_handler.h"
 #include "instance/instance_manager.h"
 #include "minecraft/minecraft_manager.h"
+#include "modpack/mod_compat_checker.h"
+#include "modpack/mod_updater.h"
 #include "modpack/modrinth_client.h"
 #include "modpack/mrpack_installer.h"
 #include "runtime/jre_provider.h"
 
 #include <cstdint>
+#include <filesystem>
+#include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
 namespace irmh
 {
+    struct InstanceModEntry
+    {
+        std::filesystem::path path;
+        std::string displayName;
+        bool enabled = true;
+        std::uintmax_t sizeBytes = 0;
+    };
+
     class Application
     {
     public:
+        struct InteractionCallbacks
+        {
+            std::function<bool(const std::vector<std::string>& conflictingJars)> promptDisableAuthlibMods;
+            ModCompatPromptCallback promptModCompatAction;
+            ConfirmUpdatePlanCallback promptConfirmUpdatePlan;
+            ResolveUpdateConflictCallback promptUpdateConflict;
+            std::function<void(std::uint32_t instanceId)> onGameStarted;
+            bool isGuiMode = false;
+        };
+
         Application();
         ~Application();
 
         Application(const Application&) = delete;
         Application& operator=(const Application&) = delete;
+
+        void setInteractionCallbacks(InteractionCallbacks callbacks);
+
+        GlobalLauncherSettings& settings() { return _globalSettings; }
+        const GlobalLauncherSettings& settings() const { return _globalSettings; }
+        bool saveSettings(const GlobalLauncherSettings& newSettings);
+
+        DownloadHandler& downloads() { return _downloads; }
+        InstanceManager& instances() { return _instances; }
+        const InstanceManager& instances() const { return _instances; }
+        ModrinthClient& modrinth() { return _modrinthClient; }
+        MrpackInstaller& mrpackInstaller() { return _mrpackInstaller; }
 
         int runCommand(const std::vector<std::string>& args);
 
@@ -33,9 +68,21 @@ namespace irmh
             const std::string& loaderName,
             const std::string& loaderVersion
         );
+        std::optional<std::uint32_t> importModpack(
+            const std::filesystem::path& mrpackPath,
+            const std::string& customName = ""
+        );
         bool editInstance(std::uint32_t instanceId, const std::string& field, const std::string& value);
         bool deleteInstance(std::uint32_t instanceId);
         bool launchInstance(std::uint32_t instanceId);
+
+        std::vector<InstanceModEntry> listInstanceMods(std::uint32_t instanceId) const;
+        bool toggleInstanceMod(std::uint32_t instanceId, const std::string& modDisplayName, bool enable);
+        bool removeInstanceMod(std::uint32_t instanceId, const std::string& modDisplayName);
+        bool checkInstanceMods(std::uint32_t instanceId);
+        bool updateInstanceMods(std::uint32_t instanceId, const std::string& targetMcVersion = "");
+        bool installModrinthProject(const ModrinthSearchHit& project, std::uint32_t instanceId);
+
         bool manageInstanceMods(std::uint32_t instanceId, const std::vector<std::string>& subArgs);
         void searchModrinthInteractive(const std::string& query, const std::string& projectTypeFilter = "");
         void listInstances() const;
@@ -50,6 +97,7 @@ namespace irmh
         MrpackInstaller _mrpackInstaller;
         ModrinthClient _modrinthClient;
         std::unique_ptr<JreProvider> _jreProvider;
+        InteractionCallbacks _callbacks;
     };
 }
 

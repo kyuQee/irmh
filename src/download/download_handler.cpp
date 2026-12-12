@@ -36,6 +36,8 @@ namespace
 
     struct BatchTracker
     {
+        std::string label;
+        irmh::DownloadHandler::BatchProgressCallback onProgress;
         std::size_t total = 0;
         std::size_t completed = 0;
         std::size_t failed = 0;
@@ -44,12 +46,19 @@ namespace
 
         void record(irmh::DownloadStatus status)
         {
+            std::size_t currentCompleted = 0;
+            std::size_t currentTotal = 0;
             {
                 std::lock_guard lock(mutex);
                 ++completed;
                 if (status != irmh::DownloadStatus::FINISHED)
                     ++failed;
+                currentCompleted = completed;
+                currentTotal = total;
             }
+
+            if (onProgress)
+                onProgress(label, currentCompleted, currentTotal);
 
             condition.notify_one();
         }
@@ -85,6 +94,12 @@ namespace irmh
     DownloadHandler::~DownloadHandler()
     {
         shutdown();
+    }
+
+    void DownloadHandler::setBatchProgressCallback(BatchProgressCallback callback)
+    {
+        std::lock_guard lock(_callbackMutex);
+        _progressCallback = std::move(callback);
     }
 
     void DownloadHandler::enqueue(std::shared_ptr<Download> download)
@@ -167,7 +182,16 @@ namespace irmh
         const std::vector<DownloadRequest>& requests,
         const std::string& batchLabel)
     {
+        BatchProgressCallback progressCb;
+        {
+            std::lock_guard lock(_callbackMutex);
+            progressCb = _progressCallback;
+        }
+
         auto tracker = std::make_shared<BatchTracker>();
+        tracker->label = batchLabel;
+        tracker->onProgress = progressCb;
+
         std::vector<std::shared_ptr<Download>> pending;
         pending.reserve(requests.size());
 
@@ -193,10 +217,14 @@ namespace irmh
         if (pending.empty())
         {
             Console::info(TAG, "[%s] All %zu files already cached", batchLabel.c_str(), skippedCount);
+            if (progressCb)
+                progressCb(batchLabel, 1, 1);
             return true;
         }
 
         tracker->total = pending.size();
+        if (progressCb)
+            progressCb(batchLabel, 0, tracker->total);
 
         Console::info(
             TAG,

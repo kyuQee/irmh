@@ -107,7 +107,7 @@ namespace
             {
                 std::string showCmd = "xdotool windowmap " + _x11WindowId +
                                       " && xdotool windowactivate " + _x11WindowId + " 2>/dev/null";
-                std::system(showCmd.c_str());
+                [[maybe_unused]] int rc = std::system(showCmd.c_str());
                 _hidden = false;
             }
 #endif
@@ -141,7 +141,9 @@ namespace irmh
         const ResolvedMinecraftVersion& version,
         const std::filesystem::path& javaExecutable,
         const LaunchAccount& account,
-        bool hideTerminalDuringSession)
+        bool hideTerminalDuringSession,
+        bool waitForProcessExit,
+        const std::function<void()>& onProcessStarted)
     {
 #ifdef _WIN32
         constexpr char CLASSPATH_SEPARATOR = ';';
@@ -162,7 +164,6 @@ namespace irmh
             "-Xmx" + std::to_string(instance.maxMemoryMb) + "M"
         };
 
-        // Always use authlib-injector for custom Yggdrasil servers (handles all MC versions + public key verification)
         if (!account.authServerUrl.empty() && !account.authlibInjectorJarPath.empty())
         {
             Console::info(TAG, "Injecting authlib-injector (%s)", account.authServerUrl.c_str());
@@ -197,6 +198,8 @@ namespace irmh
                       instance.name.c_str(), version.versionId.c_str(),
                       account.username.c_str(), authModeLabel.c_str());
 
+        const bool shouldWait = hideTerminalDuringSession || waitForProcessExit;
+
 #ifdef _WIN32
         std::ostringstream commandLine;
         for (const auto& arg : commandArgs)
@@ -216,23 +219,32 @@ namespace irmh
             return false;
         }
 
-        if (hideTerminalDuringSession)
+        if (onProcessStarted)
+            onProcessStarted();
+
+        bool cleanExit = true;
+        if (shouldWait)
         {
-            TerminalVisibilityGuard guard(true);
+            TerminalVisibilityGuard guard(hideTerminalDuringSession);
             WaitForSingleObject(processInfo.hProcess, INFINITE);
             DWORD exitCode = 0;
             GetExitCodeProcess(processInfo.hProcess, &exitCode);
             guard.restore();
 
             if (exitCode == 0)
+            {
                 Console::success("Minecraft closed cleanly.");
+            }
             else
+            {
                 Console::error(TAG, "Minecraft exited/crashed with code %lu", exitCode);
+                cleanExit = false;
+            }
         }
 
         CloseHandle(processInfo.hProcess);
         CloseHandle(processInfo.hThread);
-        return true;
+        return cleanExit;
 #else
         pid_t pid = fork();
         if (pid < 0)
@@ -258,15 +270,20 @@ namespace irmh
 
         Console::success("Minecraft started (PID: %d)", pid);
 
-        if (hideTerminalDuringSession)
+        if (onProcessStarted)
+            onProcessStarted();
+
+        if (shouldWait)
         {
-            TerminalVisibilityGuard guard(true);
+            TerminalVisibilityGuard guard(hideTerminalDuringSession);
             int status = 0;
             waitpid(pid, &status, 0);
             guard.restore();
 
             if (WIFEXITED(status) && WEXITSTATUS(status) == 0)
+            {
                 Console::success("Minecraft closed cleanly.");
+            }
             else if (WIFEXITED(status))
             {
                 Console::error(TAG, "Minecraft exited/crashed with code %d", WEXITSTATUS(status));

@@ -717,7 +717,9 @@ namespace irmh
     bool ModUpdater::updateInstanceMods(
         const InstanceConfig& instance,
         DownloadHandler& downloadHandler,
-        const std::string& targetMinecraftVersion)
+        const std::string& targetMinecraftVersion,
+        const ConfirmUpdatePlanCallback& confirmPlanCallback,
+        const ResolveUpdateConflictCallback& resolveConflictCallback)
     {
         std::filesystem::path modsDir = instance.gameDirectory / "mods";
         if (!std::filesystem::exists(modsDir))
@@ -866,36 +868,46 @@ namespace irmh
 
         if (fullSolution.solved)
         {
-            std::size_t changeCount = 0;
+            std::vector<PlannedModChange> plannedChanges;
             for (const auto& [projId, idx] : fullSolution.chosenIndex)
             {
                 const auto& node = nodes.at(projId);
                 const auto& chosen = node.candidates[idx];
                 if (node.isNewDependency)
                 {
-                    ++changeCount;
+                    plannedChanges.push_back({node.displayName, "", chosen.versionNumber, true});
                     Console::plain("  \033[1;36m+\033[0m %-34s \033[1;36m%s (new required dependency)\033[0m",
                                    node.displayName.c_str(), chosen.versionNumber.c_str());
                 }
                 else if (chosen.versionId != node.currentVersionId)
                 {
-                    ++changeCount;
+                    plannedChanges.push_back({node.displayName, node.currentVersionNumber, chosen.versionNumber, false});
                     Console::plain("  \033[1;32m^\033[0m %-34s %s -> \033[1;32m%s\033[0m",
                                    node.displayName.c_str(), node.currentVersionNumber.c_str(), chosen.versionNumber.c_str());
                 }
             }
 
-            if (changeCount == 0 && !isMigration)
+            if (plannedChanges.empty() && !isMigration)
             {
                 Console::success("All %zu Modrinth mod(s) are already up to date!", nodes.size());
                 return true;
             }
 
-            std::cout << "\n\033[1;34m::\033[0m Apply " << changeCount << " compatible change(s)"
-                      << (isMigration ? (" & migrate to MC " + effectiveMcVersion) : "") << "? [Y/n] ";
-            std::string confirm;
-            std::getline(std::cin, confirm);
-            if (!confirm.empty() && (confirm[0] == 'n' || confirm[0] == 'N'))
+            bool approved = false;
+            if (confirmPlanCallback)
+            {
+                approved = confirmPlanCallback(plannedChanges, effectiveMcVersion, isMigration);
+            }
+            else
+            {
+                std::cout << "\n\033[1;34m::\033[0m Apply " << plannedChanges.size() << " compatible change(s)"
+                          << (isMigration ? (" & migrate to MC " + effectiveMcVersion) : "") << "? [Y/n] ";
+                std::string confirm;
+                std::getline(std::cin, confirm);
+                approved = confirm.empty() || (confirm[0] != 'n' && confirm[0] != 'N');
+            }
+
+            if (!approved)
             {
                 Console::info(TAG, "Update cancelled.");
                 return false;
@@ -944,6 +956,9 @@ namespace irmh
 
         Console::plain("");
         std::size_t maxShown = std::min<std::size_t>(options.size(), 5);
+        std::vector<std::string> optionDescriptions;
+        optionDescriptions.reserve(maxShown);
+
         if (maxShown > 0)
         {
             Console::section("Verified Resolution Options (disabling these breaks NOTHING else):");
@@ -951,6 +966,11 @@ namespace irmh
             {
                 const auto& opt = options[i];
                 const auto& modNode = nodes.at(opt.disabledProjectId);
+                optionDescriptions.push_back(
+                    "Disable " + modNode.displayName + " -> resolves all conflicts (" +
+                    std::to_string(opt.latestScore) + "/" +
+                    std::to_string(opt.solution.chosenIndex.size()) + " at latest)"
+                );
                 Console::plain("  [%zu] Disable \033[1;33m%s\033[0m -> resolves all conflicts (%zu/%zu remaining at latest)",
                                i + 1, modNode.displayName.c_str(), opt.latestScore, opt.solution.chosenIndex.size());
             }
@@ -960,24 +980,44 @@ namespace irmh
             Console::warn(TAG, "No single-mod disable resolves all conflicts cleanly.");
         }
 
-        Console::plain("  [S] Skip update (default, keep everything as-is)");
-        Console::plain("  [f] Force override (ignore conflicts & update available mods to latest)");
-
-        std::cout << "\n\033[1;34m::\033[0m Choose an option [";
-        if (maxShown > 0)
-            std::cout << "1-" << maxShown << " / ";
-        std::cout << "S / f]: ";
-
-        std::string choice;
-        std::getline(std::cin, choice);
-
-        if (choice.empty() || choice[0] == 's' || choice[0] == 'S')
+        UpdateConflictDecision decision;
+        if (resolveConflictCallback)
         {
-            Console::info(TAG, "Skipped mod update.");
-            return false;
+            decision = resolveConflictCallback(fullSolution.conflictReasons, optionDescriptions);
+        }
+        else
+        {
+            Console::plain("  [S] Skip update (default, keep everything as-is)");
+            Console::plain("  [f] Force override (ignore conflicts & update available mods to latest)");
+
+            std::cout << "\n\033[1;34m::\033[0m Choose an option [";
+            if (maxShown > 0)
+                std::cout << "1-" << maxShown << " / ";
+            std::cout << "S / f]: ";
+
+            std::string choice;
+            std::getline(std::cin, choice);
+
+            if (!choice.empty() && (choice[0] == 'f' || choice[0] == 'F'))
+            {
+                decision.action = UpdateConflictAction::ForceLatest;
+            }
+            else if (!choice.empty() && choice[0] != 's' && choice[0] != 'S')
+            {
+                try
+                {
+                    std::size_t pick = std::stoul(choice);
+                    if (pick >= 1 && pick <= maxShown)
+                    {
+                        decision.action = UpdateConflictAction::UseOption;
+                        decision.optionIndex = pick - 1;
+                    }
+                }
+                catch (...) {}
+            }
         }
 
-        if (choice[0] == 'f' || choice[0] == 'F')
+        if (decision.action == UpdateConflictAction::ForceLatest)
         {
             Console::warn(TAG, "Force-updating available mods to latest (conflicts ignored by user override)...");
             std::unordered_map<std::string, std::size_t> forceLatest;
@@ -989,20 +1029,15 @@ namespace irmh
             return applyPlan(instance, downloadHandler, nodes, forceLatest, {});
         }
 
-        try
+        if (decision.action == UpdateConflictAction::UseOption && decision.optionIndex < maxShown)
         {
-            std::size_t pick = std::stoul(choice);
-            if (pick >= 1 && pick <= maxShown)
-            {
-                const auto& chosenOpt = options[pick - 1];
-                return applyPlan(instance, downloadHandler, nodes,
-                                 chosenOpt.solution.chosenIndex,
-                                 {chosenOpt.disabledProjectId});
-            }
+            const auto& chosenOpt = options[decision.optionIndex];
+            return applyPlan(instance, downloadHandler, nodes,
+                             chosenOpt.solution.chosenIndex,
+                             {chosenOpt.disabledProjectId});
         }
-        catch (...) {}
 
-        Console::info(TAG, "Invalid choice; skipped mod update.");
+        Console::info(TAG, "Skipped mod update.");
         return false;
     }
 }

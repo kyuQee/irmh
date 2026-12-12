@@ -182,7 +182,7 @@ namespace irmh
 #else
             std::string extractCmd = "unzip -qq -o \"" + entry.path().string() + "\" \"META-INF/jars/*.jar\" -d \"" + modTempDir.string() + "\" 2>/dev/null";
 #endif
-            std::system(extractCmd.c_str());
+            [[maybe_unused]] int extractRc = std::system(extractCmd.c_str());
 
             std::filesystem::path nestedJarsDir = modTempDir / "META-INF" / "jars";
             if (std::filesystem::exists(nestedJarsDir))
@@ -218,7 +218,9 @@ namespace irmh
         return true;
     }
 
-    bool ModCompatChecker::verifyAndResolveInstanceMods(const InstanceConfig& instance)
+    bool ModCompatChecker::verifyAndResolveInstanceMods(
+        const InstanceConfig& instance,
+        const ModCompatPromptCallback& promptCallback)
     {
         std::filesystem::path modsDirectory = instance.gameDirectory / "mods";
         Console::step("Scanning mods (including nested Jar-in-Jar) in '%s'...", instance.name.c_str());
@@ -286,6 +288,7 @@ namespace irmh
         Console::warn(TAG, "Detected %zu compatibility issue(s) across %zu mod(s):",
                       report.errors.size(), issuesByMod.size());
 
+        bool allResolved = true;
         for (const auto& [modId, issues] : issuesByMod)
         {
             auto jarIt = modIdToJarPath.find(modId);
@@ -299,28 +302,47 @@ namespace irmh
                 Console::plain("    ! %s", issue.c_str());
 
             if (isBuiltinEnvironmentId(modId) || jarIt == modIdToJarPath.end())
+            {
+                allResolved = false;
                 continue;
-
-            std::cout << "  \033[1;34m::\033[0m Action for '" << modId << "': [d]isable / [K]eep / [q]uit? ";
-            std::string choice;
-            std::getline(std::cin, choice);
-
-            if (!choice.empty() && (choice[0] == 'q' || choice[0] == 'Q'))
-            {
-                Console::info(TAG, "Stopped compatibility resolution.");
-                break;
             }
-            if (!choice.empty() && (choice[0] == 'd' || choice[0] == 'D'))
+
+            ModCompatAction action = ModCompatAction::Keep;
+            if (promptCallback)
             {
-                if (disableModFile(jarIt->second))
-                    Console::success("Disabled %s", jarName.c_str());
+                action = promptCallback(modId, jarName, issues);
             }
             else
             {
+                std::cout << "  \033[1;34m::\033[0m Action for '" << modId << "': [d]isable / [K]eep / [q]uit? ";
+                std::string choice;
+                std::getline(std::cin, choice);
+                if (!choice.empty() && (choice[0] == 'q' || choice[0] == 'Q'))
+                    action = ModCompatAction::Abort;
+                else if (!choice.empty() && (choice[0] == 'd' || choice[0] == 'D'))
+                    action = ModCompatAction::Disable;
+            }
+
+            if (action == ModCompatAction::Abort)
+            {
+                allResolved = false;
+                Console::info(TAG, "Stopped compatibility resolution.");
+                break;
+            }
+            if (action == ModCompatAction::Disable)
+            {
+                if (disableModFile(jarIt->second))
+                    Console::success("Disabled %s", jarName.c_str());
+                else
+                    allResolved = false;
+            }
+            else
+            {
+                allResolved = false;
                 Console::info(TAG, "Kept %s enabled.", jarName.c_str());
             }
         }
 
-        return false;
+        return allResolved;
     }
 }

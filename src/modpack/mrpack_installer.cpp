@@ -66,7 +66,8 @@ namespace irmh
     std::optional<std::uint32_t> MrpackInstaller::installFromFile(
         const std::filesystem::path& mrpackFilePath,
         const GlobalLauncherSettings& globalSettings,
-        const std::string& customInstanceName)
+        const std::string& customInstanceName,
+        const ModCompatPromptCallback& compatPromptCallback)
     {
         if (!std::filesystem::exists(mrpackFilePath))
         {
@@ -277,7 +278,7 @@ namespace irmh
         std::error_code cleanupError;
         std::filesystem::remove_all(extractDir, cleanupError);
 
-        ModCompatChecker::verifyAndResolveInstanceMods(*instance);
+        ModCompatChecker::verifyAndResolveInstanceMods(*instance, compatPromptCallback);
 
         Console::success("Imported modpack '%s' as instance #%u", packName.c_str(), instanceId);
         return instanceId;

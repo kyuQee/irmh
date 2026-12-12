@@ -6,10 +6,12 @@
 #include <condition_variable>
 #include <cstddef>
 #include <deque>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <nlohmann/json.hpp>
 #include <optional>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -25,11 +27,19 @@ namespace irmh
     class DownloadHandler
     {
     public:
+        using BatchProgressCallback = std::function<void(
+            const std::string& batchLabel,
+            std::size_t completed,
+            std::size_t total
+        )>;
+
         explicit DownloadHandler(std::size_t workerCount = 8);
         ~DownloadHandler();
 
         DownloadHandler(const DownloadHandler&) = delete;
         DownloadHandler& operator=(const DownloadHandler&) = delete;
+
+        void setBatchProgressCallback(BatchProgressCallback callback);
 
         std::shared_ptr<Download> addDownload(
             std::string url,
@@ -55,6 +65,8 @@ namespace irmh
 
         std::mutex _queueMutex;
         std::condition_variable _condition;
+        std::mutex _callbackMutex;
+        BatchProgressCallback _progressCallback;
 
         bool _stopping = false;
         std::once_flag _shutdownFlag;

@@ -4,12 +4,26 @@
 #include "instance/instance_manager.h"
 
 #include <filesystem>
+#include <functional>
 #include <string>
 #include <unordered_map>
 #include <vector>
 
 namespace irmh
 {
+    enum class ModCompatAction
+    {
+        Disable,
+        Keep,
+        Abort
+    };
+
+    using ModCompatPromptCallback = std::function<ModCompatAction(
+        const std::string& modId,
+        const std::string& jarFileName,
+        const std::vector<std::string>& issues
+    )>;
+
     struct ScannedModInfo
     {
         std::string modId;
@@ -24,7 +38,10 @@ namespace irmh
     class ModCompatChecker
     {
     public:
-        static bool verifyAndResolveInstanceMods(const InstanceConfig& instance);
+        static bool verifyAndResolveInstanceMods(
+            const InstanceConfig& instance,
+            const ModCompatPromptCallback& promptCallback = nullptr
+        );
 
     private:
         static std::string readFileFromJar(

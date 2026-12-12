@@ -10,6 +10,7 @@ export component SettingsPage inherits Rectangle {
 
     callback save(LauncherSettings);
     callback set-offline-account(string);
+    callback open-login();
     callback logout();
 
     property <string> offline-name;
@@ -40,7 +41,11 @@ export component SettingsPage inherits Rectangle {
                         title: root.account-name == "" ? "Not signed in" : root.account-name;
                         glyph: Theme.ic-account;
                         hint: "Signed-in accounts can join online servers.";
-                        Btn { label: "Sign out"; glyph: Theme.ic-logout; enabled: root.account-name != "" && !root.busy; clicked => { root.logout(); } }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            Btn { label: "Sign in"; glyph: Theme.ic-account; solid: true; enabled: !root.busy; clicked => { root.open-login(); } }
+                            Btn { label: "Sign out"; glyph: Theme.ic-logout; enabled: root.account-name != "" && !root.busy; clicked => { root.logout(); } }
+                        }
                     }
                     SettingRow {
                         title: "Offline name";
