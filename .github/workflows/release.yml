@@ -1,22 +1,17 @@
-name: Release IRMH Launcher
+name: Rolling Build (IRMH Launcher)
 
 on:
   push:
-    tags:
-      - "v*"
+    branches: [ main ]
+  workflow_dispatch:
 
 permissions:
   contents: write
 
 jobs:
   build-cli:
-    name: Build CLI (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    strategy:
-      matrix:
-        include:
-          - os: ubuntu-latest
-            artifact_name: irmh-cli-linux-x64.tar.gz
+    name: Rolling CLI (ubuntu-latest)
+    runs-on: ubuntu-latest
 
     steps:
       - uses: actions/checkout@v4
@@ -34,21 +29,21 @@ jobs:
       - name: Package CLI
         run: |
           mkdir -p dist
-          cp build/irmh-cli dist/irmh
-          tar -czf ${{ matrix.artifact_name }} -C dist irmh
+          cp build/irmh dist/irmh
+          tar -czf irmh-cli-linux-x64.tar.gz -C dist irmh
 
-      - name: Upload Release Asset
+      - name: Move rolling tag to latest commit
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git tag -f rolling
+          git push -f origin rolling
+
+      - name: Update Rolling Pre-Release
         uses: softprops/action-gh-release@v2
         with:
-          files: ${{ matrix.artifact_name }}
-
-  # Uncomment once you wire up src/main_gui.cpp + Slint in CMakeLists.txt:
-  # build-gui:
-  #   name: Build Slint GUI (ubuntu-latest)
-  #   runs-on: ubuntu-latest
-  #   steps:
-  #     - uses: actions/checkout@v4
-  #     - name: Build irmh-gui
-  #       run: |
-  #         cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DIRMH_BUILD_CLI=OFF -DIRMH_BUILD_GUI=ON
-  #         cmake --build build --target irmh-gui
+          tag_name: rolling
+          name: "Rolling Build (Latest)"
+          body: "Automatically built from the latest commit on `main` (`${{ github.sha }}`)."
+          prerelease: true
+          files: irmh-cli-linux-x64.tar.gz
