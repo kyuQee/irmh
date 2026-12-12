@@ -9,10 +9,12 @@
 #include "cli/cli_handler.h"
 #include "launch/launcher.h"
 #include "modpack/mod_compat_checker.h"
+#include "modpack/mod_updater.h"
 #include "runtime/mojang_jre_provider.h"
 #include "storage/storage_handler.h"
 #include "version/version_compat.h"
 
+#include <cctype>
 #include <iostream>
 #include <sstream>
 
@@ -298,6 +300,7 @@ namespace irmh
         Console::plain("  import <file.mrpack> [name]                   Import a Modrinth modpack");
         Console::plain("  search [-t mod|modpack|shader|resourcepack] <query>   Search & install from Modrinth");
         Console::plain("  check <id>                                    Check mod dependencies/conflicts & resolve");
+        Console::plain("  update <id> [target_mc_ver]                   Graph-solve, auto-install deps & update/migrate");
         Console::plain("  launch <id>                                   Install & launch an instance");
         Console::plain("  delete <id>                                   Delete an instance (reuses lowest ID)");
         Console::plain("  account [login <url> <email> | offline <user> | logout]  Manage auth account");
@@ -429,6 +432,17 @@ namespace irmh
         );
     }
 
+    ModLoaderType parseLoaderType(const std::string& raw)
+    {
+        std::string lower = raw;
+        for (char& ch : lower)
+            ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+        if (lower == "fabric") return ModLoaderType::FABRIC;
+        if (lower == "quilt")  return ModLoaderType::QUILT;
+        if (lower == "forge" || lower == "neoforge") return ModLoaderType::FORGE;
+        return ModLoaderType::VANILLA;
+    }
+
     int Application::runCommand(const std::vector<std::string>& args)
     {
         if (args.empty())
@@ -465,7 +479,7 @@ namespace irmh
 
         if (command == "edit")
         {
-            if (args.size() < 4)
+            if (args.size() < 2)
             {
                 Console::error(TAG, "Usage: edit <id> <name|memory|player|mc|loader|loader_ver> <value>");
                 return 1;
@@ -473,11 +487,91 @@ namespace irmh
             try
             {
                 std::uint32_t id = static_cast<std::uint32_t>(std::stoul(args[1]));
-                return editInstance(id, args[2], args[3]) ? 0 : 1;
+                auto instance = _instances.getInstanceById(id);
+                if (!instance.has_value())
+                {
+                    Console::error(TAG, "Instance #%u not found", id);
+                    return 1;
+                }
+
+                std::string effectivePlayer = instance->playerName.empty()
+                    ? (_globalSettings.defaultPlayerName + " (default)")
+                    : instance->playerName;
+
+                if (args.size() == 2)
+                {
+                    Console::section("Instance #%u Settings (%s)", id, instance->name.c_str());
+                    Console::plain("  name       = %s", instance->name.c_str());
+                    Console::plain("  memory     = %d", instance->maxMemoryMb);
+                    Console::plain("  player     = %s", effectivePlayer.c_str());
+                    Console::plain("  mc         = %s", instance->minecraftVersion.c_str());
+                    Console::plain("  loader     = %s", ModLoaderHandler::loaderTypeToString(instance->loaderType).c_str());
+                    Console::plain("  loader_ver = %s", instance->loaderVersion.c_str());
+                    Console::plain("  dir        = %s", instance->gameDirectory.string().c_str());
+                    Console::plain("");
+                    Console::plain("Usage: edit <id> <name|memory|player|mc|loader|loader_ver> <value>");
+                    return 0;
+                }
+
+                const std::string& field = args[2];
+                if (args.size() == 3)
+                {
+                    if (field == "name")
+                        Console::plain("  name = %s", instance->name.c_str());
+                    else if (field == "memory")
+                        Console::plain("  memory = %d", instance->maxMemoryMb);
+                    else if (field == "player")
+                        Console::plain("  player = %s", effectivePlayer.c_str());
+                    else if (field == "mc")
+                        Console::plain("  mc = %s", instance->minecraftVersion.c_str());
+                    else if (field == "loader")
+                        Console::plain("  loader = %s", ModLoaderHandler::loaderTypeToString(instance->loaderType).c_str());
+                    else if (field == "loader_ver")
+                        Console::plain("  loader_ver = %s", instance->loaderVersion.c_str());
+                    else
+                    {
+                        Console::error(TAG, "Unknown field '%s'", field.c_str());
+                        return 1;
+                    }
+                    Console::plain("Usage: edit <id> %s <value>", field.c_str());
+                    return 0;
+                }
+
+                InstanceConfig updated = *instance;
+                std::string value = args[3];
+                for (std::size_t i = 4; i < args.size(); ++i)
+                    value += " " + args[i];
+
+                if (field == "name")
+                    updated.name = value;
+                else if (field == "memory")
+                    updated.maxMemoryMb = std::stoi(value);
+                else if (field == "player")
+                    updated.playerName = value;
+                else if (field == "mc")
+                    updated.minecraftVersion = value;
+                else if (field == "loader")
+                    updated.loaderType = parseLoaderType(value);
+                else if (field == "loader_ver")
+                    updated.loaderVersion = value;
+                else
+                {
+                    Console::error(TAG, "Unknown field '%s'", field.c_str());
+                    return 1;
+                }
+
+                if (!_instances.saveInstance(updated))
+                {
+                    Console::error(TAG, "Failed to save instance #%u", id);
+                    return 1;
+                }
+                _instances.loadAll();
+                Console::success("Updated instance #%u (%s = %s)", id, field.c_str(), value.c_str());
+                return 0;
             }
-            catch (...)
+            catch (const std::exception& e)
             {
-                Console::error(TAG, "Invalid instance ID: %s", args[1].c_str());
+                Console::error(TAG, "Edit failed: %s", e.what());
                 return 1;
             }
         }
@@ -542,6 +636,44 @@ namespace irmh
                 }
                 ModCompatChecker::verifyAndResolveInstanceMods(*instance);
                 return 0;
+            }
+            catch (...)
+            {
+                Console::error(TAG, "Invalid instance ID: %s", args[1].c_str());
+                return 1;
+            }
+        }
+
+                if (command == "update")
+        {
+            if (args.size() < 2)
+            {
+                Console::error(TAG, "Usage: update <id> [target_mc_version]");
+                return 1;
+            }
+            try
+            {
+                std::uint32_t id = static_cast<std::uint32_t>(std::stoul(args[1]));
+                std::string targetMcVersion = (args.size() >= 3) ? args[2] : "";
+                auto instance = _instances.getInstanceById(id);
+                if (!instance.has_value())
+                {
+                    Console::error(TAG, "Instance #%u not found", id);
+                    return 1;
+                }
+
+                bool updated = ModUpdater::updateInstanceMods(*instance, _downloads, targetMcVersion);
+                if (updated && !targetMcVersion.empty() && targetMcVersion != instance->minecraftVersion)
+                {
+                    InstanceConfig migrated = *instance;
+                    migrated.minecraftVersion = targetMcVersion;
+                    if (_instances.saveInstance(migrated))
+                    {
+                        _instances.loadAll();
+                        Console::success("Migrated instance #%u to Minecraft %s", id, targetMcVersion.c_str());
+                    }
+                }
+                return updated ? 0 : 1;
             }
             catch (...)
             {

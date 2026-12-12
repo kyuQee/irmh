@@ -60,6 +60,7 @@ namespace
         rcFile << "import() { \"$IRMH_BIN\" import \"$@\"; }\n";
         rcFile << "search() { \"$IRMH_BIN\" search \"$@\"; }\n";
         rcFile << "check()  { \"$IRMH_BIN\" check \"$@\"; }\n";
+        rcFile << "update() { \"$IRMH_BIN\" update \"$@\"; }\n";
         rcFile << "launch() { \"$IRMH_BIN\" launch \"$@\"; }\n";
         rcFile << "delete() { \"$IRMH_BIN\" delete \"$@\"; }\n";
         rcFile << "account() { \"$IRMH_BIN\" account \"$@\"; }\n";

@@ -62,6 +62,7 @@ add_library(irmh_core STATIC
         src/minecraft/mod_loader.cpp
         src/modpack/mod_compat_checker.h
         src/modpack/mod_compat_checker.cpp
+    src/modpack/mod_updater.cpp
         src/modpack/modrinth_client.h
         src/modpack/modrinth_client.cpp
         src/modpack/mrpack_installer.h
