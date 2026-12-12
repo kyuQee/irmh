@@ -8,7 +8,6 @@ permissions:
   contents: write
 
 jobs:
-
   build-cli:
     name: Build CLI (ubuntu-latest)
     runs-on: ubuntu-latest
@@ -31,7 +30,7 @@ jobs:
             -DIRMH_BUILD_CLI=ON \
             -DIRMH_BUILD_GUI=OFF
 
-      - name: Build irmh-cli
+      - name: Build CLI
         run: cmake --build build --target irmh-cli
 
       - name: Package CLI
@@ -83,8 +82,8 @@ jobs:
             -DIRMH_BUILD_CLI=OFF \
             -DIRMH_BUILD_GUI=ON
 
-      - name: Build irmh-gui
-        run: cmake --build build --target irmh-gui
+      - name: Build GUI
+        run: cmake --build build --target irmh
 
       - name: Package GUI
         run: |
@@ -98,7 +97,6 @@ jobs:
           name: irmh-gui-linux-x64
           path: irmh-gui-linux-x64.tar.gz
           if-no-files-found: error
-
 
   release-cli:
     name: Publish CLI Pre-Release
@@ -132,7 +130,6 @@ jobs:
             Commit: ${{ github.sha }}
           prerelease: true
           files: artifacts/*
-
 
   release-gui:
     name: Publish GUI Pre-Release
