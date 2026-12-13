@@ -73,6 +73,15 @@ namespace irmh
             const std::string& customName = ""
         );
         bool editInstance(std::uint32_t instanceId, const std::string& field, const std::string& value);
+        bool updateInstance(
+            std::uint32_t instanceId,
+            const std::string& name,
+            const std::string& minecraftVersion,
+            const std::string& loaderName,
+            const std::string& loaderVersion,
+            const std::string& playerName,
+            int maxMemoryMb
+        );
         bool deleteInstance(std::uint32_t instanceId);
         bool launchInstance(std::uint32_t instanceId);
 

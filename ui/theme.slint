@@ -1,19 +1,20 @@
 // IRMH Launcher: design tokens.
-// Palette is strictly monochrome to sit on the greyscale key art; the only
-// hue in the whole UI is `danger`, reserved for destructive actions.
+// Monochrome tactical palette over greyscale key art; `danger` is the sole hue.
 
 export global Theme {
-    // Surfaces
+    // Surfaces (translucent dark glass so key art bleeds subtly through)
     out property <color> bg: #0b0b0c;
-    out property <color> surface: #141517e8;
-    out property <color> surface-raised: #1c1d20;
-    out property <color> line: #ffffff1f;
-    out property <color> line-strong: #ffffff40;
+    out property <color> surface: #121316c4;
+    out property <color> surface-raised: #1a1b1fe0;
+    out property <color> sidebar-bg: #0b0b0c6e;
+    out property <color> statusbar-bg: #0b0b0c8a;
+    out property <color> line: #ffffff22;
+    out property <color> line-strong: #ffffff4d;
 
-    // Content
+    // Content (crisp white typography preserved)
     out property <color> text: #f1f1ee;
-    out property <color> text-dim: #a2a2a6;
-    out property <color> text-faint: #66666b;
+    out property <color> text-dim: #a8a8ad;
+    out property <color> text-faint: #6c6c72;
     out property <color> ink: #0e0e10;      // text on light fills
     out property <color> light: #ecece8;    // light fill (Play, active nav)
     out property <color> danger: #d4625b;
@@ -24,8 +25,7 @@ export global Theme {
     out property <length> statusbar-height: 44px;
     out property <length> gutter: 44px;
 
-    // Icons. If glyphs render as boxes, the family name of the font you
-    // dropped in ui/assets/fonts doesn't match; swap it here (one place).
+    // Icons
     out property <string> icon-font: "Material Icons Outlined";
     out property <string> ic-home: "\u{e88a}";
     out property <string> ic-grid: "\u{e9b0}";

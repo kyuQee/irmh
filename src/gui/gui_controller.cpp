@@ -131,6 +131,8 @@ namespace
         item.mc_version = cfg.minecraftVersion;
         item.loader = capitalizeLoader(irmh::ModLoaderHandler::loaderTypeToString(cfg.loaderType));
         item.loader_version = cfg.loaderVersion;
+        item.player_name = cfg.playerName;
+        item.max_memory_mb = cfg.maxMemoryMb;
         item.running = (runningId != 0 && cfg.id == runningId);
         return item;
     }
@@ -798,6 +800,76 @@ namespace irmh
                             refreshInstancesAndMods(*newId);
                             (*ui)->set_page(1);
                         }
+                    }
+                });
+            });
+        });
+
+        _ui->on_edit_instance([this, weakUi](int id) {
+            if (id <= 0 || !_ready.load(std::memory_order_acquire) || !_app)
+                return;
+            auto instance = _app->instances().getInstanceById(static_cast<std::uint32_t>(id));
+            if (!instance.has_value())
+                return;
+            if (auto ui = weakUi.lock())
+            {
+                (*ui)->set_edit_dialog_instance_id(static_cast<int>(instance->id));
+                (*ui)->set_edit_dialog_name(slint::SharedString(instance->name));
+                (*ui)->set_edit_dialog_mc_version(slint::SharedString(instance->minecraftVersion));
+                (*ui)->set_edit_dialog_loader(
+                    slint::SharedString(ModLoaderHandler::loaderTypeToString(instance->loaderType))
+                );
+                (*ui)->set_edit_dialog_loader_version(slint::SharedString(instance->loaderVersion));
+                (*ui)->set_edit_dialog_player_name(slint::SharedString(instance->playerName));
+                (*ui)->set_edit_dialog_memory_mb(instance->maxMemoryMb);
+                (*ui)->set_edit_dialog_visible(true);
+            }
+        });
+
+        _ui->on_submit_edit_instance([this, weakUi](
+            int id,
+            slint::SharedString name,
+            slint::SharedString mcVersion,
+            slint::SharedString loader,
+            slint::SharedString loaderVersion,
+            slint::SharedString playerName,
+            int maxMemoryMb)
+        {
+            if (id <= 0 || !_ready.load(std::memory_order_acquire) || !_app)
+                return;
+
+            std::string cleanName = trimWhitespace(std::string(name));
+            std::string cleanMc = trimWhitespace(std::string(mcVersion));
+            std::string cleanLoader = trimWhitespace(std::string(loader));
+            std::string cleanLoaderVer = trimWhitespace(std::string(loaderVersion));
+            std::string cleanPlayer = trimWhitespace(std::string(playerName));
+
+            if (cleanName.empty() || cleanMc.empty())
+                return;
+            if (cleanLoader.empty())
+                cleanLoader = "vanilla";
+            if (cleanLoaderVer.empty())
+                cleanLoaderVer = "latest";
+
+            if (auto ui = weakUi.lock())
+            {
+                (*ui)->set_edit_dialog_visible(false);
+                (*ui)->set_busy(true);
+                (*ui)->set_status_text("Saving instance settings...");
+            }
+
+            std::uint32_t targetId = static_cast<std::uint32_t>(id);
+            enqueueTask([this, weakUi, targetId, cleanName, cleanMc, cleanLoader, cleanLoaderVer, cleanPlayer, maxMemoryMb]() {
+                bool ok = _app->updateInstance(
+                    targetId, cleanName, cleanMc, cleanLoader, cleanLoaderVer, cleanPlayer, maxMemoryMb
+                );
+                slint::invoke_from_event_loop([this, weakUi, targetId, ok]() {
+                    if (auto ui = weakUi.lock())
+                    {
+                        (*ui)->set_busy(false);
+                        refreshInstancesAndMods(targetId);
+                        if (!ok)
+                            (*ui)->set_status_text("Failed to update instance settings.");
                     }
                 });
             });

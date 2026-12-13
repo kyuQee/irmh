@@ -4,64 +4,92 @@ import { Icon, Panel, ChamferHit, PlayGlyph, CornerMarks, SectionTitle, LinkRow 
 
 component NewsRow inherits Rectangle {
     in property <NewsItem> item;
-    height: 62px;
+    in property <image> art;
+    in property <int> row-index: 0;
+    callback clicked();
+
+    height: 68px;
+    background: ta.has-hover ? #ffffff0e : transparent;
+    animate background { duration: 120ms; easing: ease-out; }
+
     Rectangle { y: 0; height: 1px; background: Theme.line; }
     HorizontalLayout {
         spacing: 14px;
-        padding-top: 9px;
-        padding-bottom: 9px;
+        padding-top: 12px;
+        padding-bottom: 12px;
+        padding-left: 4px;
+        padding-right: 4px;
+
+        // Wide monochrome thumbnail preview matching the card art
         VerticalLayout {
-            width: 40px;
+            width: 64px;
             alignment: center;
             Rectangle {
-                width: 40px;
-                height: 40px;
-                background: #ffffff0d;
+                width: 64px;
+                height: 42px;
+                clip: true;
                 border-width: 1px;
-                border-color: Theme.line;
-                Icon { text: Theme.ic-sync; size: 20px; color: Theme.text-dim; }
+                border-color: ta.has-hover ? Theme.line-strong : Theme.line;
+                cache-rendering-hint: true;
+                Image {
+                    source: root.art;
+                    width: 100%;
+                    height: 100%;
+                    image-fit: cover;
+                    source-clip-x: root.row-index == 0 ? 480 : (root.row-index == 1 ? 820 : 260);
+                    source-clip-y: root.row-index == 0 ? 220 : (root.row-index == 1 ? 420 : 340);
+                    source-clip-width: 640;
+                    source-clip-height: 420;
+                }
+                Rectangle { background: #0b0b0c33; }
             }
         }
+
         VerticalLayout {
             horizontal-stretch: 1;
             alignment: center;
-            spacing: 2px;
-            Text { text: root.item.title; font-size: 14px; font-weight: 600; color: Theme.text; overflow: elide; }
-            Text { text: root.item.subtitle; font-size: 12px; color: Theme.text-dim; overflow: elide; }
+            spacing: 3px;
+            Text { text: root.item.title; font-size: 13.5px; font-weight: 600; color: Theme.text; overflow: elide; }
+            Text { text: root.item.subtitle; font-size: 11.5px; color: Theme.text-dim; overflow: elide; }
         }
+
         VerticalLayout {
-            padding-top: 4px;
-            Text { text: root.item.date; font-size: 12px; color: Theme.text-faint; }
+            padding-top: 3px;
+            Text { text: root.item.date; font-size: 11.5px; color: Theme.text-faint; }
         }
     }
+    ta := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.clicked(); } }
 }
 
 component PlayButton inherits Rectangle {
     in property <string> label: "Play";
     in property <bool> enabled: true;
     callback clicked();
+
     Panel {
-        cut: 24px;
-        fill-color: !root.enabled ? #2a2a2d : (hit.pressed ? #c9c9c4 : (hit.hovered ? #ffffff : Theme.light));
+        cut: 22px;
+        fill-color: !root.enabled ? #2a2a2d : (hit.pressed ? #cecec9 : (hit.hovered ? #ffffff : Theme.light));
         stroke-color: root.enabled ? transparent : Theme.line;
-        animate fill-color { duration: 120ms; }
+        animate fill-color { duration: 130ms; easing: ease-out; }
     }
+    if root.enabled : CornerMarks { mark: #0e0e102e; arm: 8px; }
     VerticalLayout {
         alignment: center;
         spacing: 8px;
         HorizontalLayout {
             alignment: center;
-            PlayGlyph { size: 40px; height: 44px; tint: root.enabled ? Theme.ink : Theme.text-faint; }
+            PlayGlyph { size: 36px; height: 40px; tint: root.enabled ? Theme.ink : Theme.text-faint; }
         }
         Text {
             text: root.label;
-            font-size: 22px;
+            font-size: 21px;
             font-weight: 700;
+            letter-spacing: 0.5px;
             color: root.enabled ? Theme.ink : Theme.text-faint;
             horizontal-alignment: center;
         }
     }
-    hit := ChamferHit { cut: 24px; enabled: root.enabled; clicked => { root.clicked(); } }
+    hit := ChamferHit { cut: 22px; enabled: root.enabled; clicked => { root.clicked(); } }
 }
 
 export component HomePage inherits Rectangle {
@@ -82,55 +110,108 @@ export component HomePage inherits Rectangle {
     VerticalLayout {
         padding-left: Theme.gutter;
         padding-right: Theme.gutter;
-        padding-bottom: 26px;
+        padding-bottom: 24px;
 
-        // Hero: wordmark on the left, key art shows through on the right.
+        // Hero: crisp wordmark on the left, key art unobstructed on the right.
         VerticalLayout {
             vertical-stretch: 1;
             alignment: center;
-            padding-left: 28px;
-            spacing: 6px;
-            Text {
-                text: "IRMH";
-                font-size: min(104px, root.height * 0.17);
-                font-weight: 800;
-                letter-spacing: -2px;
-                color: Theme.text;
+            padding-left: 24px;
+            spacing: 4px;
+
+            HorizontalLayout {
+                alignment: start;
+                spacing: 4px;
+                Text {
+                    text: "IRMH";
+                    font-size: min(106px, root.height * 0.18);
+                    font-weight: 800;
+                    letter-spacing: -1px;
+                    color: Theme.text;
+                }
+                // Subtle architectural accent mark on top-right of wordmark
+                VerticalLayout {
+                    padding-top: 16px;
+                    Path {
+                        width: 14px;
+                        height: 14px;
+                        viewbox-width: 14;
+                        viewbox-height: 14;
+                        commands: "M 2 12 L 10 2 L 13 2 L 5 12 Z";
+                        fill: Theme.text;
+                    }
+                }
             }
+
+            HorizontalLayout {
+                alignment: start;
+                spacing: 10px;
+                Text {
+                    text: "L A U N C H E R";
+                    font-size: 20px;
+                    font-weight: 300;
+                    letter-spacing: 9px;
+                    color: Theme.text;
+                    vertical-alignment: center;
+                }
+                Text {
+                    text: "//";
+                    font-size: 16px;
+                    font-weight: 700;
+                    letter-spacing: 2px;
+                    color: Theme.text-dim;
+                    vertical-alignment: center;
+                }
+            }
+
+            Rectangle { height: 8px; }
+
             Rectangle {
-                width: 300px;
-                height: 4px;
-                Rectangle { x: 0; width: 92px; background: Theme.text; }
-                Rectangle { x: 92px; y: 1.5px; height: 1px; background: Theme.line-strong; }
+                width: 310px;
+                height: 3px;
+                Rectangle { x: 0; width: 44px; height: 2px; background: Theme.text; }
+                Rectangle { x: 44px; y: 0.5px; width: 266px; height: 1px; background: Theme.line-strong; }
             }
-            Text {
-                text: "L A U N C H E R";
-                font-size: 20px;
-                font-weight: 300;
-                letter-spacing: 8px;
-                color: Theme.text-dim;
-            }
-            Rectangle { height: 12px; }
-            Text {
-                text: "I ALWAYS HAVE THESE THOUGHTS.";
-                font-size: 12px;
-                letter-spacing: 5px;
-                color: Theme.text-dim;
+
+            Rectangle { height: 6px; }
+
+            HorizontalLayout {
+                alignment: start;
+                spacing: 10px;
+                VerticalLayout {
+                    alignment: center;
+                    Rectangle { width: 14px; height: 1px; background: Theme.text-faint; }
+                }
+                Text {
+                    text: "I ALWAYS HAVE THESE THOUGHTS.";
+                    font-size: 11px;
+                    font-weight: 500;
+                    letter-spacing: 4.5px;
+                    color: Theme.text-dim;
+                    vertical-alignment: center;
+                }
+                VerticalLayout {
+                    alignment: center;
+                    Rectangle { width: 14px; height: 1px; background: Theme.text-faint; }
+                }
             }
         }
 
-        // Bottom row
+        // Bottom deck: aligned cards + tactical Play & quick-action dock
         HorizontalLayout {
-            height: 250px;
+            height: 276px;
             spacing: 16px;
 
+            // 1. News Card
             Panel {
                 horizontal-stretch: 38;
+                cut: 18px;
+                stroke-color: Theme.line-strong;
                 VerticalLayout {
-                    padding: 18px;
-                    padding-left: 22px;
-                    padding-right: 22px;
-                    spacing: 6px;
+                    padding: 20px;
+                    padding-left: 24px;
+                    padding-right: 24px;
+                    spacing: 10px;
                     HorizontalLayout {
                         height: 26px;
                         SectionTitle { text: "News"; horizontal-stretch: 1; }
@@ -139,8 +220,19 @@ export component HomePage inherits Rectangle {
                             HorizontalLayout {
                                 alignment: end;
                                 spacing: 4px;
-                                Text { text: "View all"; font-size: 13px; color: va.has-hover ? Theme.text : Theme.text-dim; vertical-alignment: center; }
-                                Icon { text: Theme.ic-arrow; size: 16px; color: va.has-hover ? Theme.text : Theme.text-dim; }
+                                Text {
+                                    text: "View all";
+                                    font-size: 12.5px;
+                                    font-weight: 500;
+                                    color: va.has-hover ? Theme.text : Theme.text-dim;
+                                    vertical-alignment: center;
+                                    animate color { duration: 120ms; }
+                                }
+                                Icon {
+                                    text: Theme.ic-arrow;
+                                    size: 16px;
+                                    color: va.has-hover ? Theme.text : Theme.text-dim;
+                                }
                             }
                             va := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.view-all-news(); } }
                         }
@@ -152,17 +244,24 @@ export component HomePage inherits Rectangle {
                             font-size: 13px;
                             color: Theme.text-dim;
                         }
-                        for n in root.news : NewsRow { item: n; }
+                        for n[idx] in root.news : NewsRow {
+                            item: n;
+                            art: root.hero;
+                            row-index: idx;
+                            clicked => { root.view-all-news(); }
+                        }
                     }
                 }
             }
 
-            // Featured: the instance Play will launch.
+            // 2. Featured Active Instance Card
             Rectangle {
                 horizontal-stretch: 40;
                 clip: true;
                 border-width: 1px;
-                border-color: Theme.line;
+                border-color: feat-ta.has-hover ? #ffffff70 : Theme.line-strong;
+                animate border-color { duration: 140ms; easing: ease-out; }
+
                 Rectangle {
                     width: 100%;
                     height: 100%;
@@ -177,21 +276,31 @@ export component HomePage inherits Rectangle {
                         source-clip-width: 1000;
                         source-clip-height: 560;
                     }
-                    Rectangle { background: @linear-gradient(180deg, #0b0b0c22 0%, #0b0b0cee 100%); }
+                    Rectangle { background: @linear-gradient(180deg, #0b0b0c10 0%, #0b0b0c55 52%, #0b0b0cf4 100%); }
+                    Rectangle {
+                        background: feat-ta.has-hover ? #ffffff0a : transparent;
+                        animate background { duration: 140ms; easing: ease-out; }
+                    }
                 }
-                CornerMarks { }
+
+                CornerMarks { mark: #ffffffaa; arm: 11px; }
+
                 VerticalLayout {
                     alignment: end;
-                    padding: 26px;
+                    padding: 24px;
+                    padding-left: 26px;
+                    padding-right: 26px;
                     spacing: 4px;
                     Text {
-                        text: root.game-running ? "Now playing" : "Ready to play";
-                        font-size: 12px;
+                        text: root.game-running ? "NOW PLAYING" : "READY TO PLAY";
+                        font-size: 11px;
+                        font-weight: 600;
+                        letter-spacing: 2px;
                         color: Theme.text-dim;
                     }
                     Text {
                         text: root.has-active ? root.active-name : "No instance yet";
-                        font-size: 30px;
+                        font-size: 28px;
                         font-weight: 700;
                         color: Theme.text;
                         overflow: elide;
@@ -201,13 +310,23 @@ export component HomePage inherits Rectangle {
                         font-size: 13px;
                         color: Theme.text-dim;
                     }
+                    Rectangle { height: 8px; }
+                    HorizontalLayout {
+                        alignment: start;
+                        spacing: 6px;
+                        Rectangle { width: 26px; height: 2px; background: Theme.light; }
+                        Rectangle { width: 10px; height: 2px; background: Theme.line-strong; }
+                        Rectangle { width: 10px; height: 2px; background: Theme.line-strong; }
+                        Rectangle { width: 10px; height: 2px; background: Theme.line-strong; }
+                    }
                 }
-                TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.open-instances(); } }
+                feat-ta := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.open-instances(); } }
             }
 
+            // 3. Play Button + Quick Links Panel
             VerticalLayout {
-                width: 250px;
-                spacing: 10px;
+                width: 266px;
+                spacing: 12px;
                 PlayButton {
                     vertical-stretch: 1;
                     label: root.game-running ? "Running" : "Play";
@@ -215,11 +334,14 @@ export component HomePage inherits Rectangle {
                     clicked => { root.play(); }
                 }
                 Panel {
-                    height: 130px;
-                    cut: 14px;
+                    height: 138px;
+                    cut: 16px;
+                    stroke-color: Theme.line-strong;
                     VerticalLayout {
-                        padding-top: 6px;
-                        LinkRow { glyph: Theme.ic-folder; label: "Browse Files"; clicked => { root.browse-files(); } }
+                        alignment: center;
+                        padding-top: 4px;
+                        padding-bottom: 4px;
+                        LinkRow { show-divider: false; glyph: Theme.ic-folder; label: "Browse Files"; clicked => { root.browse-files(); } }
                         LinkRow { glyph: Theme.ic-extension; label: "Mods"; clicked => { root.open-instances(); } }
                         LinkRow { glyph: Theme.ic-settings; label: "Settings"; clicked => { root.open-settings(); } }
                     }

@@ -186,6 +186,49 @@ namespace irmh
         return true;
     }
 
+    bool Application::updateInstance(
+        std::uint32_t instanceId,
+        const std::string& name,
+        const std::string& minecraftVersion,
+        const std::string& loaderName,
+        const std::string& loaderVersion,
+        const std::string& playerName,
+        int maxMemoryMb)
+    {
+        auto instanceOpt = _instances.getInstanceById(instanceId);
+        if (!instanceOpt.has_value())
+        {
+            Console::error(TAG, "Instance #%u not found", instanceId);
+            return false;
+        }
+
+        if (name.empty() || minecraftVersion.empty())
+        {
+            Console::error(TAG, "Instance name and Minecraft version cannot be empty");
+            return false;
+        }
+
+        InstanceConfig updated = *instanceOpt;
+        updated.name = name;
+        updated.minecraftVersion = minecraftVersion;
+        updated.loaderType = ModLoaderHandler::parseLoaderType(loaderName);
+        updated.loaderVersion = (updated.loaderType == ModLoaderType::VANILLA || loaderVersion.empty())
+            ? "latest"
+            : loaderVersion;
+        updated.playerName = playerName;
+        updated.maxMemoryMb = std::clamp(maxMemoryMb, 512, 65536);
+
+        if (!_instances.saveInstance(updated))
+        {
+            Console::error(TAG, "Failed saving instance #%u", instanceId);
+            return false;
+        }
+
+        _instances.loadAll();
+        Console::success("Updated instance #%u ('%s')", instanceId, updated.name.c_str());
+        return true;
+    }
+
     bool Application::deleteInstance(std::uint32_t instanceId)
     {
         return _instances.deleteInstance(instanceId);

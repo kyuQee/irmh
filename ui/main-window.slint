@@ -1,6 +1,6 @@
 import { Theme } from "theme.slint";
 import { InstanceItem, ModItem, NewsItem, ModrinthItem, LauncherSettings, PromptData } from "types.slint";
-import { Icon, Panel, SectionTitle, Btn, NavButton, WindowControls, PromptDialog, CreateInstanceDialog, ModrinthDialog, LoginDialog } from "components.slint";
+import { Icon, Panel, SectionTitle, Btn, NavButton, WindowControls, PromptDialog, CreateInstanceDialog, EditInstanceDialog, ModrinthDialog, LoginDialog } from "components.slint";
 import { HomePage } from "home-page.slint";
 import { InstancesPage } from "instances-page.slint";
 import { SettingsPage } from "settings-page.slint";
@@ -38,12 +38,20 @@ export component MainWindow inherits Window {
     in-out property <bool> create-dialog-visible: false;
     in-out property <int> create-dialog-mode: 0;
     in-out property <string> create-dialog-mrpack-path: "";
+    in-out property <bool> edit-dialog-visible: false;
+    in-out property <int> edit-dialog-instance-id: 0;
+    in-out property <string> edit-dialog-name: "";
+    in-out property <string> edit-dialog-mc-version: "";
+    in-out property <string> edit-dialog-loader: "vanilla";
+    in-out property <string> edit-dialog-loader-version: "latest";
+    in-out property <string> edit-dialog-player-name: "";
+    in-out property <int> edit-dialog-memory-mb: 4096;
     in-out property <bool> modrinth-dialog-visible: false;
     in property <bool> modrinth-searching: false;
     in property <[ModrinthItem]> modrinth-results;
     in-out property <bool> login-dialog-visible: false;
 
-    // Status bar. progress < 0 hides the bar.
+    // Status bar & startup splash
     in property <string> status-text: "Ready to launch.";
     in property <float> progress: -1;
     in property <bool> busy;
@@ -57,6 +65,8 @@ export component MainWindow inherits Window {
     callback browse-mrpack();
     callback submit-create-instance(string, string, string, string);
     callback submit-import-modpack(string, string);
+    callback edit-instance(int);
+    callback submit-edit-instance(int, string, string, string, string, string, int);
     callback remove-instance(int);
     callback open-modrinth();
     callback search-modrinth(string, string);
@@ -89,13 +99,13 @@ export component MainWindow inherits Window {
         height: 100%;
         cache-rendering-hint: true;
         Image { source: root.hero; width: 100%; height: 100%; image-fit: cover; }
-        Rectangle { background: @linear-gradient(90deg, #0b0b0cd8 0%, #0b0b0c00 62%); }
-        Rectangle { background: @linear-gradient(180deg, #0b0b0c00 45%, #0b0b0cf0 100%); }
+        Rectangle { background: @linear-gradient(90deg, #0b0b0cd4 0%, #0b0b0c18 58%, #0b0b0c00 100%); }
+        Rectangle { background: @linear-gradient(180deg, #0b0b0c00 42%, #0b0b0cf2 100%); }
     }
     Rectangle {
         background: Theme.bg;
-        opacity: root.page == 0 ? 0.0 : 0.9;
-        animate opacity { duration: 150ms; easing: ease-out; }
+        opacity: root.page == 0 ? 0.0 : 0.88;
+        animate opacity { duration: 160ms; easing: ease-out; }
     }
 
     // ---- Header ----------------------------------------------------------
@@ -106,16 +116,16 @@ export component MainWindow inherits Window {
         moved => { root.drag-window(self.mouse-x - self.pressed-x, self.mouse-y - self.pressed-y); }
         double-clicked => { root.toggle-maximize(); }
     }
-    Rectangle { x: Theme.sidebar-width + 28px; y: 30px; width: 1px; height: 44px; background: Theme.line-strong; }
+    Rectangle { x: Theme.sidebar-width + 28px; y: 26px; width: 1px; height: 42px; background: Theme.line-strong; }
     VerticalLayout {
-        x: Theme.sidebar-width + 56px;
-        y: 28px;
+        x: Theme.sidebar-width + 52px;
+        y: 25px;
         width: 240px;
-        height: 56px;
+        height: 52px;
         alignment: start;
-        spacing: 0px;
-        Text { text: "IRMH"; font-size: 22px; font-weight: 700; letter-spacing: 6px; color: Theme.text; }
-        Text { text: "Launcher"; font-size: 19px; font-weight: 300; letter-spacing: 4px; color: Theme.text; }
+        spacing: 1px;
+        Text { text: "IRMH"; font-size: 21px; font-weight: 700; letter-spacing: 6px; color: Theme.text; }
+        Text { text: "Launcher"; font-size: 18px; font-weight: 300; letter-spacing: 4px; color: Theme.text-dim; }
     }
     WindowControls {
         x: root.width - self.preferred-width - 12px;
@@ -123,6 +133,14 @@ export component MainWindow inherits Window {
         minimize => { root.minimize(); }
         maximize => { root.toggle-maximize(); }
         close => { root.request-close(); }
+    }
+    // Right-edge architectural micro-dots
+    VerticalLayout {
+        x: root.width - 26px;
+        y: 62px;
+        width: 4px;
+        spacing: 4px;
+        for _ in [0, 1, 2, 3] : Rectangle { width: 2px; height: 2px; background: Theme.line-strong; }
     }
 
     // ---- Pages (kept mounted via `visible` for instant switching) --------
@@ -163,6 +181,7 @@ export component MainWindow inherits Window {
             select(id) => { root.select-instance(id); }
             create => { root.create-instance(); }
             import-pack => { root.import-modpack(); }
+            edit(id) => { root.edit-instance(id); }
             play(id) => { root.play(id); }
             open-modrinth => { root.open-modrinth(); }
             check-mods(id) => { root.check-mods(id); }
@@ -208,6 +227,7 @@ export component MainWindow inherits Window {
                 Panel {
                     vertical-stretch: 1;
                     cut: 20px;
+                    stroke-color: Theme.line-strong;
                     VerticalLayout {
                         padding: 28px;
                         spacing: 14px;
@@ -247,31 +267,32 @@ export component MainWindow inherits Window {
         }
     }
 
-    // ---- Sidebar ---------------------------------------------------------
+    // ---- Translucent Sidebar ---------------------------------------------
     Rectangle {
         x: 0px;
         y: 0px;
         width: Theme.sidebar-width;
         height: root.height - Theme.statusbar-height;
-        background: #0b0b0cf2;
-        Rectangle { x: parent.width - 1px; width: 1px; background: Theme.line; }
+        background: Theme.sidebar-bg;
+        Rectangle { x: parent.width - 1px; width: 1px; background: Theme.line-strong; }
 
+        // Compass-rose emblem
         Path {
-            x: 26px;
-            y: 34px;
-            width: 38px;
-            height: 38px;
+            x: 24px;
+            y: 26px;
+            width: 40px;
+            height: 40px;
             viewbox-width: 100;
             viewbox-height: 100;
-            commands: "M 50 0 L 61 39 L 100 50 L 61 61 L 50 100 L 39 61 L 0 50 L 39 39 Z";
+            commands: "M 50 0 L 58 38 L 82 18 L 62 42 L 100 50 L 62 58 L 82 82 L 58 62 L 50 100 L 42 62 L 18 82 L 38 58 L 0 50 L 38 42 L 18 18 L 42 38 Z";
             fill: Theme.text;
         }
 
         VerticalLayout {
-            x: 12px;
-            y: 168px;
-            width: 64px;
-            spacing: 18px;
+            x: 18px;
+            y: 156px;
+            width: 52px;
+            spacing: 16px;
             NavButton { glyph: Theme.ic-home; active: root.page == 0; clicked => { root.page = 0; } }
             NavButton { glyph: Theme.ic-grid; active: root.page == 1; clicked => { root.page = 1; } }
             NavButton { glyph: Theme.ic-settings; active: root.page == 2; clicked => { root.page = 2; } }
@@ -280,36 +301,38 @@ export component MainWindow inherits Window {
 
         VerticalLayout {
             alignment: end;
-            padding-bottom: 14px;
-            spacing: 1px;
-            Text { text: "IRMH"; font-size: 13px; font-weight: 600; color: Theme.text; horizontal-alignment: center; }
-            Text { text: root.app-version; font-size: 11px; color: Theme.text-faint; horizontal-alignment: center; }
+            padding-bottom: 16px;
+            spacing: 2px;
+            Text { text: "////"; font-size: 9px; letter-spacing: 2px; color: Theme.text-faint; horizontal-alignment: center; }
+            Rectangle { height: 6px; }
+            Text { text: "IRMH"; font-size: 12.5px; font-weight: 700; letter-spacing: 1px; color: Theme.text; horizontal-alignment: center; }
+            Text { text: root.app-version; font-size: 10.5px; color: Theme.text-faint; horizontal-alignment: center; }
         }
     }
 
-    // ---- Status bar ------------------------------------------------------
+    // ---- Translucent Status Bar ------------------------------------------
     Rectangle {
         x: 0px;
         y: root.height - Theme.statusbar-height;
         width: root.width;
         height: Theme.statusbar-height;
-        background: #0b0b0cf5;
-        Rectangle { height: 1px; background: Theme.line; }
+        background: Theme.statusbar-bg;
+        Rectangle { height: 1px; background: Theme.line-strong; }
         Rectangle {
             x: 30px;
-            y: (parent.height - 12px) / 2;
-            width: 12px;
-            height: 12px;
-            border-radius: 6px;
+            y: (parent.height - 10px) / 2;
+            width: 10px;
+            height: 10px;
+            border-radius: 5px;
             border-width: 2px;
             border-color: root.busy ? Theme.text : Theme.text-dim;
             background: root.busy ? Theme.light : #ffffff40;
         }
         Text {
-            x: 58px;
-            width: parent.width - 58px - 420px;
+            x: 54px;
+            width: parent.width - 54px - 420px;
             text: root.status-text;
-            font-size: 13px;
+            font-size: 12.5px;
             color: Theme.text-dim;
             vertical-alignment: center;
             overflow: elide;
@@ -323,8 +346,8 @@ export component MainWindow inherits Window {
             Rectangle { width: parent.width * clamp(root.progress, 0.0, 1.0); background: Theme.light; animate width { duration: 150ms; } }
         }
         Text {
-            x: parent.width - 80px;
-            width: 60px;
+            x: parent.width - 84px;
+            width: 64px;
             text: "////////";
             font-size: 11px;
             letter-spacing: 3px;
@@ -344,6 +367,22 @@ export component MainWindow inherits Window {
         browse-mrpack => { root.browse-mrpack(); }
         submit-create(n, mc, l, lv) => { root.submit-create-instance(n, mc, l, lv); }
         submit-import(p, cn) => { root.submit-import-modpack(p, cn); }
+    }
+
+    EditInstanceDialog {
+        width: 100%;
+        height: 100%;
+        open <=> root.edit-dialog-visible;
+        instance-id <=> root.edit-dialog-instance-id;
+        inst-name <=> root.edit-dialog-name;
+        mc-version <=> root.edit-dialog-mc-version;
+        loader <=> root.edit-dialog-loader;
+        loader-version <=> root.edit-dialog-loader-version;
+        player-name <=> root.edit-dialog-player-name;
+        max-memory-mb <=> root.edit-dialog-memory-mb;
+        submit-edit(id, n, mc, l, lv, pl, mem) => {
+            root.submit-edit-instance(id, n, mc, l, lv, pl, mem);
+        }
     }
 
     ModrinthDialog {
@@ -391,7 +430,7 @@ export component MainWindow inherits Window {
                     height: 44px;
                     viewbox-width: 100;
                     viewbox-height: 100;
-                    commands: "M 50 0 L 61 39 L 100 50 L 61 61 L 50 100 L 39 61 L 0 50 L 39 39 Z";
+                    commands: "M 50 0 L 58 38 L 82 18 L 62 42 L 100 50 L 62 58 L 82 82 L 58 62 L 50 100 L 42 62 L 18 82 L 38 58 L 0 50 L 38 42 L 18 18 L 42 38 Z";
                     fill: Theme.text;
                 }
             }

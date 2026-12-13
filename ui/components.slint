@@ -28,7 +28,7 @@ export component PlayGlyph inherits Rectangle {
     }
 }
 
-// The launcher's signature surface: top-left and bottom-right corners cut at 45 degrees.
+// Signature surface: top-left and bottom-right corners cut at 45 degrees.
 export component Panel inherits Rectangle {
     in property <length> cut: 16px;
     in property <color> fill-color: Theme.surface;
@@ -53,8 +53,7 @@ export component Panel inherits Rectangle {
     @children
 }
 
-// Click target that follows a Panel's cut corners: the two cut triangles are
-// not clickable and do not trigger hover. Fill the Panel's parent with it.
+// Click target matching a Panel's 45-degree chamfered corners.
 export component ChamferHit inherits Rectangle {
     in property <length> cut: 12px;
     in property <bool> enabled: true;
@@ -93,7 +92,7 @@ export component ChamferHit inherits Rectangle {
 
 // Bracket marks in the four corners of a card.
 export component CornerMarks inherits Rectangle {
-    in property <color> mark: #ffffff88;
+    in property <color> mark: #ffffff99;
     in property <length> arm: 10px;
     for c in [{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 0, y: 1 }, { x: 1, y: 1 }] : Rectangle {
         x: c.x == 0 ? 10px : root.width - 10px - root.arm;
@@ -118,41 +117,51 @@ export component SectionTitle inherits Rectangle {
     Text {
         x: 14px;
         text: root.text;
-        font-size: 17px;
+        font-size: 16px;
         font-weight: 600;
+        letter-spacing: 0.4px;
         color: Theme.text;
         vertical-alignment: center;
     }
 }
 
+// Chamfered sidebar navigation button with crisp hover & active states.
 export component NavButton inherits Rectangle {
     in property <string> glyph;
     in property <bool> active;
     callback clicked();
-    width: 64px;
-    height: 58px;
-    background: root.active ? Theme.light : (ta.has-hover ? #ffffff14 : transparent);
-    animate background { duration: 120ms; }
+    width: 52px;
+    height: 52px;
+
+    Panel {
+        cut: 10px;
+        fill-color: root.active ? Theme.light : (hit.pressed ? #ffffff10 : (hit.hovered ? #ffffff1a : transparent));
+        stroke-color: root.active ? transparent : (hit.hovered ? Theme.line : transparent);
+        animate fill-color { duration: 140ms; easing: ease-out; }
+        animate stroke-color { duration: 140ms; easing: ease-out; }
+    }
     Icon {
         text: root.glyph;
-        size: 26px;
-        color: root.active ? Theme.ink : (ta.has-hover ? Theme.text : Theme.text-dim);
+        size: 24px;
+        color: root.active ? Theme.ink : (hit.hovered ? Theme.text : Theme.text-dim);
+        animate color { duration: 140ms; easing: ease-out; }
     }
-    ta := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.clicked(); } }
+    hit := ChamferHit { cut: 10px; clicked => { root.clicked(); } }
 }
 
 // kind: 0 minimize, 1 maximize, 2 close
 component CtlButton inherits Rectangle {
     in property <int> kind;
     callback clicked();
-    width: 46px;
-    height: 36px;
+    width: 44px;
+    height: 34px;
     background: ta.has-hover ? (root.kind == 2 ? Theme.danger : #ffffff1f) : transparent;
-    if root.kind == 0 : Rectangle { width: 12px; height: 1px; background: Theme.text; }
-    if root.kind == 1 : Rectangle { width: 11px; height: 11px; border-width: 1px; border-color: Theme.text; }
+    animate background { duration: 120ms; easing: ease-out; }
+    if root.kind == 0 : Rectangle { width: 11px; height: 1px; background: Theme.text; }
+    if root.kind == 1 : Rectangle { width: 10px; height: 10px; border-width: 1px; border-color: Theme.text; }
     if root.kind == 2 : Path {
-        width: 12px;
-        height: 12px;
+        width: 11px;
+        height: 11px;
         viewbox-width: 12;
         viewbox-height: 12;
         commands: "M 0 0 L 12 12 M 12 0 L 0 12";
@@ -171,7 +180,7 @@ export component WindowControls inherits HorizontalLayout {
     CtlButton { kind: 2; clicked => { root.close(); } }
 }
 
-// glyph: any icon codepoint, or "play" for the drawn solid triangle.
+// Chamfered tactical button with crisp border & hover feedback.
 export component Btn inherits Rectangle {
     in property <string> label;
     in property <string> glyph;
@@ -188,29 +197,33 @@ export component Btn inherits Rectangle {
     width: row.preferred-width;
 
     Panel {
-        cut: 9px;
+        cut: 10px;
         fill-color: !root.enabled ? #ffffff08
-            : root.solid ? (hit.pressed ? #c9c9c4 : (hit.hovered ? #ffffff : Theme.light))
-            : (hit.pressed ? #ffffff10 : (hit.hovered ? #ffffff26 : #ffffff0f));
-        stroke-color: (root.solid || !root.enabled) ? transparent : (root.danger ? #d4625b99 : Theme.line-strong);
-        animate fill-color { duration: 100ms; }
+            : root.solid ? (hit.pressed ? #cecec9 : (hit.hovered ? #ffffff : Theme.light))
+            : (hit.pressed ? #ffffff12 : (hit.hovered ? #ffffff26 : #ffffff10));
+        stroke-color: (root.solid || !root.enabled) ? transparent
+            : (root.danger ? (hit.hovered ? #d4625be0 : #d4625b99)
+            : (hit.hovered ? #ffffff75 : Theme.line-strong));
+        animate fill-color { duration: 130ms; easing: ease-out; }
+        animate stroke-color { duration: 130ms; easing: ease-out; }
     }
     row := HorizontalLayout {
-        padding-left: 18px;
-        padding-right: 18px;
+        padding-left: 20px;
+        padding-right: 20px;
         spacing: 9px;
         alignment: center;
         if root.glyph == "play" : PlayGlyph { size: 13px; tint: root.fg; }
-        if root.glyph != "" && root.glyph != "play" : Icon { text: root.glyph; size: 19px; color: root.fg; }
+        if root.glyph != "" && root.glyph != "play" : Icon { text: root.glyph; size: 18px; color: root.fg; }
         Text {
             text: root.label;
-            font-size: 14px;
+            font-size: 13.5px;
             font-weight: 600;
+            letter-spacing: 0.3px;
             vertical-alignment: center;
             color: root.fg;
         }
     }
-    hit := ChamferHit { cut: 9px; enabled: root.enabled; clicked => { root.clicked(); } }
+    hit := ChamferHit { cut: 10px; enabled: root.enabled; clicked => { root.clicked(); } }
 }
 
 export component Toggle inherits Rectangle {
@@ -221,14 +234,14 @@ export component Toggle inherits Rectangle {
     background: root.checked ? Theme.light : #ffffff14;
     border-width: 1px;
     border-color: root.checked ? transparent : Theme.line-strong;
-    animate background { duration: 120ms; }
+    animate background { duration: 130ms; easing: ease-out; }
     Rectangle {
         x: root.checked ? root.width - self.width - 4px : 4px;
         y: (root.height - self.height) / 2;
         width: 16px;
         height: 16px;
         background: root.checked ? Theme.ink : Theme.text-dim;
-        animate x { duration: 120ms; easing: ease-out; }
+        animate x { duration: 130ms; easing: ease-out; }
     }
     TouchArea {
         mouse-cursor: MouseCursor.pointer;
@@ -249,7 +262,7 @@ export component Field inherits Rectangle {
     background: #ffffff0a;
     border-width: 1px;
     border-color: input.has-focus ? Theme.text : Theme.line-strong;
-    animate border-color { duration: 100ms; }
+    animate border-color { duration: 120ms; }
     input := TextInput {
         x: 12px;
         y: 0;
@@ -281,6 +294,7 @@ component StepBtn inherits Rectangle {
     background: ta.pressed ? #ffffff10 : (ta.has-hover ? #ffffff24 : #ffffff0d);
     border-width: 1px;
     border-color: Theme.line-strong;
+    animate background { duration: 110ms; }
     Text {
         text: root.text;
         font-size: 18px;
@@ -302,7 +316,7 @@ export component Stepper inherits Rectangle {
     height: 40px;
     HorizontalLayout {
         StepBtn {
-            text: "−";
+            text: "\u{2212}";
             clicked => {
                 if (root.value - root.step >= root.minimum) {
                     root.value -= root.step;
@@ -338,12 +352,16 @@ export component Chip inherits Rectangle {
     in property <string> label;
     in property <bool> selected;
     callback clicked();
-    height: 40px;
+    height: 38px;
     width: lbl.preferred-width + 36px;
-    background: root.selected ? Theme.light : (ta.has-hover ? #ffffff1f : #ffffff0d);
-    border-width: 1px;
-    border-color: root.selected ? transparent : Theme.line-strong;
-    animate background { duration: 100ms; }
+
+    Panel {
+        cut: 7px;
+        fill-color: root.selected ? Theme.light : (hit.hovered ? #ffffff22 : #ffffff0d);
+        stroke-color: root.selected ? transparent : (hit.hovered ? #ffffff66 : Theme.line-strong);
+        animate fill-color { duration: 120ms; easing: ease-out; }
+        animate stroke-color { duration: 120ms; easing: ease-out; }
+    }
     lbl := Text {
         text: root.label;
         font-size: 13px;
@@ -352,10 +370,10 @@ export component Chip inherits Rectangle {
         horizontal-alignment: center;
         vertical-alignment: center;
     }
-    ta := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.clicked(); } }
+    hit := ChamferHit { cut: 7px; clicked => { root.clicked(); } }
 }
 
-// Icon tile + title/hint on the left, the control (children) right-aligned.
+// Icon tile + title/hint on the left, control right-aligned.
 export component SettingRow inherits Rectangle {
     in property <string> title;
     in property <string> hint;
@@ -393,22 +411,31 @@ export component SettingRow inherits Rectangle {
 export component LinkRow inherits Rectangle {
     in property <string> glyph;
     in property <string> label;
+    in property <bool> show-divider: true;
     callback clicked();
     height: 42px;
-    background: ta.has-hover ? #ffffff10 : transparent;
-    Rectangle { y: 0; height: 1px; background: Theme.line; }
+    background: ta.pressed ? #ffffff18 : (ta.has-hover ? #ffffff10 : transparent);
+    animate background { duration: 120ms; easing: ease-out; }
+    if root.show-divider : Rectangle { x: 14px; y: 0; width: root.width - 28px; height: 1px; background: Theme.line; }
+    Rectangle {
+        x: 0px;
+        y: 8px;
+        width: 2px;
+        height: root.height - 16px;
+        background: ta.has-hover ? Theme.light : transparent;
+        animate background { duration: 120ms; easing: ease-out; }
+    }
     HorizontalLayout {
-        padding-left: 14px;
-        padding-right: 14px;
-        spacing: 16px;
-        Icon { text: root.glyph; size: 22px; color: ta.has-hover ? Theme.text : Theme.text-dim; }
-        Text { text: root.label; font-size: 14px; color: Theme.text; vertical-alignment: center; horizontal-stretch: 1; }
+        padding-left: 16px;
+        padding-right: 16px;
+        spacing: 14px;
+        Icon { text: root.glyph; size: 20px; color: ta.has-hover ? Theme.text : Theme.text-dim; }
+        Text { text: root.label; font-size: 13.5px; font-weight: 500; color: Theme.text; vertical-alignment: center; horizontal-stretch: 1; }
     }
     ta := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.clicked(); } }
 }
 
-// Blocking prompts from the backend. C++ fills `data`, shows it, and hands the
-// answer back to whichever promise the worker thread is waiting on.
+// Blocking prompts from the backend.
 export component PromptDialog inherits Rectangle {
     in property <PromptData> data;
     in-out property <int> selected: 0;
@@ -423,7 +450,7 @@ export component PromptDialog inherits Rectangle {
         height: body.preferred-height;
         x: (root.width - self.width) / 2;
         y: (root.height - self.height) / 2;
-        fill-color: #151619;
+        fill-color: #151619f2;
         stroke-color: Theme.line-strong;
         cut: 20px;
 
@@ -502,7 +529,7 @@ export component CreateInstanceDialog inherits Rectangle {
         height: body.preferred-height;
         x: (root.width - self.width) / 2;
         y: (root.height - self.height) / 2;
-        fill-color: #151619;
+        fill-color: #151619f2;
         stroke-color: Theme.line-strong;
         cut: 20px;
 
@@ -599,6 +626,137 @@ export component CreateInstanceDialog inherits Rectangle {
     }
 }
 
+// Modal for editing per-instance settings (mirrors CLI `edit`).
+export component EditInstanceDialog inherits Rectangle {
+    in-out property <bool> open;
+    in-out property <int> instance-id;
+    in-out property <string> inst-name;
+    in-out property <string> mc-version;
+    in-out property <string> loader: "vanilla";
+    in-out property <string> loader-version: "latest";
+    in-out property <string> player-name;
+    in-out property <int> max-memory-mb: 4096;
+
+    callback close();
+    callback submit-edit(int, string, string, string, string, string, int);
+
+    visible: root.open;
+    background: #000000c0;
+    TouchArea { }
+
+    Panel {
+        width: min(620px, root.width - 48px);
+        height: body.preferred-height;
+        x: (root.width - self.width) / 2;
+        y: (root.height - self.height) / 2;
+        fill-color: #151619f2;
+        stroke-color: Theme.line-strong;
+        cut: 20px;
+
+        body := VerticalLayout {
+            padding: 28px;
+            spacing: 12px;
+
+            HorizontalLayout {
+                spacing: 10px;
+                Text { text: "Edit Instance"; font-size: 20px; font-weight: 700; color: Theme.text; vertical-alignment: center; horizontal-stretch: 1; }
+                Text { text: "#\{root.instance-id}"; font-size: 13px; color: Theme.text-faint; vertical-alignment: center; }
+            }
+
+            VerticalLayout {
+                spacing: 6px;
+                Text { text: "Instance Name"; font-size: 13px; color: Theme.text-dim; }
+                Field { placeholder: "My Minecraft Instance"; text <=> root.inst-name; }
+            }
+
+            VerticalLayout {
+                spacing: 6px;
+                Text { text: "Minecraft Version"; font-size: 13px; color: Theme.text-dim; }
+                Field { placeholder: "1.20.1"; text <=> root.mc-version; }
+                HorizontalLayout {
+                    spacing: 6px;
+                    for v in ["1.21.4", "1.21.1", "1.20.1", "1.19.2", "1.18.2", "1.8.9"] : Chip {
+                        label: v;
+                        selected: root.mc-version == v;
+                        clicked => { root.mc-version = v; }
+                    }
+                }
+            }
+
+            VerticalLayout {
+                spacing: 6px;
+                Text { text: "Mod Loader"; font-size: 13px; color: Theme.text-dim; }
+                HorizontalLayout {
+                    spacing: 8px;
+                    for l in ["vanilla", "fabric", "quilt", "forge"] : Chip {
+                        label: l;
+                        selected: root.loader == l;
+                        clicked => { root.loader = l; }
+                    }
+                }
+            }
+
+            if root.loader != "vanilla" : VerticalLayout {
+                spacing: 6px;
+                Text { text: "Loader Version"; font-size: 13px; color: Theme.text-dim; }
+                Field { placeholder: "latest"; text <=> root.loader-version; }
+            }
+
+            HorizontalLayout {
+                spacing: 14px;
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 6px;
+                    Text { text: "Player Name (offline)"; font-size: 13px; color: Theme.text-dim; }
+                    Field { placeholder: "Global default"; text <=> root.player-name; }
+                }
+                VerticalLayout {
+                    width: 210px;
+                    spacing: 6px;
+                    Text { text: "Max Memory"; font-size: 13px; color: Theme.text-dim; }
+                    Stepper {
+                        value <=> root.max-memory-mb;
+                        minimum: 512;
+                        maximum: 65536;
+                        step: 512;
+                        unit: "MB";
+                    }
+                }
+            }
+
+            HorizontalLayout {
+                alignment: end;
+                spacing: 10px;
+                padding-top: 8px;
+                Btn {
+                    label: "Save changes";
+                    glyph: Theme.ic-check;
+                    solid: true;
+                    enabled: root.inst-name != "" && root.mc-version != "";
+                    clicked => {
+                        root.submit-edit(
+                            root.instance-id,
+                            root.inst-name,
+                            root.mc-version,
+                            root.loader,
+                            root.loader-version,
+                            root.player-name,
+                            root.max-memory-mb
+                        );
+                    }
+                }
+                Btn {
+                    label: "Cancel";
+                    clicked => {
+                        root.open = false;
+                        root.close();
+                    }
+                }
+            }
+        }
+    }
+}
+
 // Modal for searching and installing projects from Modrinth.
 export component ModrinthDialog inherits Rectangle {
     in-out property <bool> open;
@@ -622,7 +780,7 @@ export component ModrinthDialog inherits Rectangle {
         height: min(560px, root.height - 64px);
         x: (root.width - self.width) / 2;
         y: (root.height - self.height) / 2;
-        fill-color: #151619;
+        fill-color: #151619f2;
         stroke-color: Theme.line-strong;
         cut: 20px;
 
@@ -679,6 +837,7 @@ export component ModrinthDialog inherits Rectangle {
                         background: i == root.selected-index ? #ffffff22 : (row-ta.has-hover ? #ffffff12 : #ffffff08);
                         border-width: 1px;
                         border-color: i == root.selected-index ? Theme.line-strong : Theme.line;
+                        animate background { duration: 110ms; }
                         VerticalLayout {
                             padding-left: 14px;
                             padding-right: 14px;
@@ -687,7 +846,7 @@ export component ModrinthDialog inherits Rectangle {
                             HorizontalLayout {
                                 spacing: 8px;
                                 Text { text: item.title; font-size: 14px; font-weight: 600; color: Theme.text; horizontal-stretch: 1; overflow: elide; }
-                                Text { text: item.downloads + " downloads · by " + item.author; font-size: 12px; color: Theme.text-dim; }
+                                Text { text: item.downloads + " downloads \u{00b7} by " + item.author; font-size: 12px; color: Theme.text-dim; }
                             }
                             Text { text: item.description; font-size: 12px; color: Theme.text-dim; overflow: elide; }
                         }
@@ -736,7 +895,7 @@ export component LoginDialog inherits Rectangle {
         height: body.preferred-height;
         x: (root.width - self.width) / 2;
         y: (root.height - self.height) / 2;
-        fill-color: #151619;
+        fill-color: #151619f2;
         stroke-color: Theme.line-strong;
         cut: 20px;
 
