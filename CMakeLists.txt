@@ -137,10 +137,28 @@ endif()
 # ==========================================
 
 if(IRMH_BUILD_GUI)
-    add_executable(irmh src/main.cpp
-    src/gui/gui_controller.h
-    src/gui/gui_controller.cpp)
+    set(IRMH_SPLASHES_INPUT "${CMAKE_CURRENT_SOURCE_DIR}/splashes.txt")
+    set(IRMH_SPLASHES_HEADER "${CMAKE_CURRENT_BINARY_DIR}/generated/generated_splashes.h")
+
+    add_custom_command(
+            OUTPUT "${IRMH_SPLASHES_HEADER}"
+            COMMAND ${CMAKE_COMMAND}
+                    -DINPUT=${IRMH_SPLASHES_INPUT}
+                    -DOUTPUT=${IRMH_SPLASHES_HEADER}
+                    -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/generate_splashes.cmake"
+            DEPENDS "${IRMH_SPLASHES_INPUT}" "${CMAKE_CURRENT_SOURCE_DIR}/cmake/generate_splashes.cmake"
+            COMMENT "Generating compiled splash texts from splashes.txt"
+            VERBATIM
+    )
+
+    add_executable(irmh
+            src/main.cpp
+            src/gui/gui_controller.h
+            src/gui/gui_controller.cpp
+            "${IRMH_SPLASHES_HEADER}"
+    )
     slint_target_sources(irmh ui/main-window.slint)
+    target_include_directories(irmh PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
     target_link_libraries(irmh PRIVATE
             irmh_core
             Slint::Slint

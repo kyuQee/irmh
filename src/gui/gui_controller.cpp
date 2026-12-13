@@ -9,6 +9,7 @@
 
 #include "auth/account_manager.h"
 #include "cli/cli_handler.h"
+#include "generated_splashes.h"
 #include "storage/storage_handler.h"
 
 #include <algorithm>
@@ -17,6 +18,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <memory>
+#include <random>
 #include <string>
 #include <vector>
 
@@ -27,6 +29,49 @@
 
 namespace
 {
+    constexpr int HERO_COUNT = 3;
+
+    std::filesystem::path getHeroStatePath()
+    {
+        return std::filesystem::current_path() / "irmh_data" / "cache" / "hero_index";
+    }
+
+    int loadNextHeroIndex()
+    {
+        int lastIndex = -1;
+        std::ifstream in(getHeroStatePath());
+        if (in.is_open())
+            in >> lastIndex;
+        return (lastIndex >= 0 && lastIndex < HERO_COUNT) ? ((lastIndex + 1) % HERO_COUNT) : 0;
+    }
+
+    void saveHeroIndex(int index)
+    {
+        auto path = irmh::StorageHandler::getCachePath() / "hero_index";
+        std::error_code ec;
+        std::filesystem::create_directories(path.parent_path(), ec);
+        std::ofstream out(path, std::ios::trunc);
+        if (out.is_open())
+            out << index;
+    }
+
+    slint::SharedString pickRandomSplash(std::size_t& lastIndex)
+    {
+        constexpr std::size_t count = irmh::SPLASH_TEXTS.size();
+        if (count == 0)
+            return "I ALWAYS HAVE THESE THOUGHTS.";
+
+        thread_local std::mt19937 rng{std::random_device{}()};
+        std::uniform_int_distribution<std::size_t> dist(0, count - 1);
+
+        std::size_t idx = dist(rng);
+        if (count > 1 && idx == lastIndex)
+            idx = (idx + 1 + (dist(rng) % (count - 1))) % count;
+
+        lastIndex = idx;
+        return slint::SharedString(irmh::SPLASH_TEXTS[idx]);
+    }
+
     std::string capitalizeLoader(const std::string& raw)
     {
         if (raw.empty())
@@ -362,6 +407,9 @@ namespace irmh
     GuiController::GuiController()
         : _ui(MainWindow::create())
     {
+        _heroIndex = loadNextHeroIndex();
+        _ui->set_hero_index(_heroIndex);
+        _ui->set_splash_text(pickRandomSplash(_lastSplashIndex));
         _ui->set_launching(true);
         _workerThread = std::thread(&GuiController::workerLoop, this);
         bindUiCallbacks();
@@ -381,6 +429,7 @@ namespace irmh
         slint::ComponentWeakHandle<MainWindow> weakUi(_ui);
         enqueueTask([this, weakUi]() {
             _app = std::make_unique<Application>();
+            saveHeroIndex(_heroIndex);
             setupBackendHooks();
             _ready.store(true, std::memory_order_release);
             slint::invoke_from_event_loop([this, weakUi]() {
@@ -643,6 +692,11 @@ namespace irmh
         });
 
         slint::ComponentWeakHandle<MainWindow> weakUi(_ui);
+
+        _ui->on_roll_splash([this, weakUi]() {
+            if (auto ui = weakUi.lock())
+                (*ui)->set_splash_text(pickRandomSplash(_lastSplashIndex));
+        });
 
         _ui->on_minimize([weakUi]() {
             if (auto ui = weakUi.lock())

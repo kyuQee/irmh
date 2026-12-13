@@ -73,6 +73,8 @@ namespace irmh
         std::atomic<std::uint32_t> _selectedInstanceId{0};
         std::atomic<std::uint32_t> _runningInstanceId{0};
         std::vector<ModrinthSearchHit> _lastSearchHits;
+        int _heroIndex = 0;
+        std::size_t _lastSplashIndex = static_cast<std::size_t>(-1);
     };
 }
 
