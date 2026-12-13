@@ -7,6 +7,10 @@
 #include <sstream>
 #include <vector>
 
+#ifdef _WIN32
+#include <windows.h>
+#endif
+
 namespace irmh
 {
     std::mutex Console::_logMutex;
@@ -46,6 +50,18 @@ namespace irmh
     {
         std::lock_guard lock(_logMutex);
         _colorEnabled = enabled;
+#ifdef _WIN32
+        if (enabled)
+        {
+            HANDLE hOut = GetStdHandle(STD_OUTPUT_HANDLE);
+            if (hOut != INVALID_HANDLE_VALUE && hOut != nullptr)
+            {
+                DWORD mode = 0;
+                if (GetConsoleMode(hOut, &mode))
+                    SetConsoleMode(hOut, mode | ENABLE_VIRTUAL_TERMINAL_PROCESSING);
+            }
+        }
+#endif
     }
 
     void Console::setDebugStdoutEnabled(bool enabled)

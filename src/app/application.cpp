@@ -1,7 +1,9 @@
 #include "application.h"
 
 #include "auth/account_manager.h"
-#ifndef _WIN32
+#ifdef _WIN32
+#include <windows.h>
+#else
 #include <termios.h>
 #include <unistd.h>
 #endif
@@ -26,7 +28,19 @@ namespace
     std::string readHiddenPassword()
     {
         std::string password;
-#ifndef _WIN32
+#ifdef _WIN32
+        HANDLE hStdin = GetStdHandle(STD_INPUT_HANDLE);
+        DWORD oldMode = 0;
+        bool hasConsole = (hStdin != INVALID_HANDLE_VALUE && GetConsoleMode(hStdin, &oldMode));
+        if (hasConsole)
+            SetConsoleMode(hStdin, oldMode & ~ENABLE_ECHO_INPUT);
+        std::getline(std::cin, password);
+        if (hasConsole)
+        {
+            SetConsoleMode(hStdin, oldMode);
+            std::cout << '\n';
+        }
+#else
         termios oldSettings{};
         tcgetattr(STDIN_FILENO, &oldSettings);
         termios newSettings = oldSettings;
@@ -35,8 +49,6 @@ namespace
         std::getline(std::cin, password);
         tcsetattr(STDIN_FILENO, TCSANOW, &oldSettings);
         std::cout << '\n';
-#else
-        std::getline(std::cin, password);
 #endif
         return password;
     }

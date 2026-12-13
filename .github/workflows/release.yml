@@ -46,6 +46,46 @@ jobs:
           path: irmh-cli-linux-x64.tar.gz
           if-no-files-found: error
 
+  build-windows-cli:
+    name: Build CLI (windows-latest)
+    runs-on: windows-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install libcurl (static) via vcpkg
+        shell: pwsh
+        run: |
+          & "$env:VCPKG_INSTALLATION_ROOT\vcpkg.exe" install curl:x64-windows-static
+
+      - name: Configure CMake (CLI only, static)
+        shell: pwsh
+        run: |
+          cmake -B build -G "Visual Studio 17 2022" -A x64 `
+            -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" `
+            -DVCPKG_TARGET_TRIPLET=x64-windows-static `
+            -DIRMH_BUILD_CLI=ON `
+            -DIRMH_BUILD_GUI=OFF `
+            -DIRMH_STATIC_WINDOWS=ON
+
+      - name: Build irmh-cli
+        shell: pwsh
+        run: cmake --build build --config Release --target irmh-cli
+
+      - name: Package Windows CLI
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item build\Release\irmh-cli.exe dist\irmh-cli.exe
+          Compress-Archive -Path dist\irmh-cli.exe -DestinationPath irmh-cli-windows-x64.zip -Force
+
+      - name: Upload Windows CLI artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: irmh-cli-windows-x64
+          path: irmh-cli-windows-x64.zip
+          if-no-files-found: error
+
   build-gui:
     name: Build GUI (ubuntu-latest)
     runs-on: ubuntu-latest
@@ -98,19 +138,69 @@ jobs:
           path: irmh-gui-linux-x64.tar.gz
           if-no-files-found: error
 
-  release-cli:
-    name: Publish CLI Pre-Release
-    runs-on: ubuntu-latest
-    needs: build-cli
-    if: ${{ needs.build-cli.result == 'success' }}
+  build-windows-gui:
+    name: Build GUI (windows-latest)
+    runs-on: windows-latest
 
     steps:
       - uses: actions/checkout@v4
 
-      - name: Download CLI artifact
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo & Slint build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: build
+
+      - name: Install libcurl via vcpkg
+        shell: pwsh
+        run: |
+          & "$env:VCPKG_INSTALLATION_ROOT\vcpkg.exe" install curl:x64-windows
+
+      - name: Configure CMake (GUI)
+        shell: pwsh
+        run: |
+          cmake -B build -G "Visual Studio 17 2022" -A x64 `
+            -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" `
+            -DVCPKG_TARGET_TRIPLET=x64-windows `
+            -DIRMH_BUILD_CLI=OFF `
+            -DIRMH_BUILD_GUI=ON `
+            -DIRMH_STATIC_WINDOWS=OFF
+
+      - name: Build irmh (GUI)
+        shell: pwsh
+        run: cmake --build build --config Release --target irmh
+
+      - name: Package Windows GUI
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item build\Release\irmh.exe dist\
+          Copy-Item build\Release\*.dll dist\ -ErrorAction SilentlyContinue
+          Compress-Archive -Path dist\* -DestinationPath irmh-gui-windows-x64.zip -Force
+
+      - name: Upload Windows GUI artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: irmh-gui-windows-x64
+          path: irmh-gui-windows-x64.zip
+          if-no-files-found: error
+
+  release-cli:
+    name: Publish CLI Pre-Release
+    runs-on: ubuntu-latest
+    needs: [ build-cli, build-windows-cli ]
+    if: ${{ always() && !cancelled() && (needs.build-cli.result == 'success' || needs.build-windows-cli.result == 'success') }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download CLI artifacts
         uses: actions/download-artifact@v4
         with:
-          name: irmh-cli-linux-x64
+          pattern: irmh-cli-*
+          merge-multiple: true
           path: artifacts
 
       - name: Move CLI rolling tag
@@ -134,16 +224,17 @@ jobs:
   release-gui:
     name: Publish GUI Pre-Release
     runs-on: ubuntu-latest
-    needs: build-gui
-    if: ${{ needs.build-gui.result == 'success' }}
+    needs: [ build-gui, build-windows-gui ]
+    if: ${{ always() && !cancelled() && (needs.build-gui.result == 'success' || needs.build-windows-gui.result == 'success') }}
 
     steps:
       - uses: actions/checkout@v4
 
-      - name: Download GUI artifact
+      - name: Download GUI artifacts
         uses: actions/download-artifact@v4
         with:
-          name: irmh-gui-linux-x64
+          pattern: irmh-gui-*
+          merge-multiple: true
           path: artifacts
 
       - name: Move GUI rolling tag

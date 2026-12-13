@@ -12,6 +12,7 @@
 #include <deque>
 #include <functional>
 #include <future>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -54,7 +55,8 @@ namespace irmh
         );
 
         slint::ComponentHandle<MainWindow> _ui;
-        Application _app;
+        std::unique_ptr<Application> _app;
+        std::atomic<bool> _ready{false};
 
         std::mutex _queueMutex;
         std::condition_variable _queueCv;

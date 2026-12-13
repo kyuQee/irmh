@@ -11,6 +11,11 @@ endif()
 
 option(IRMH_BUILD_CLI "Build the CLI-only IRMH executable (irmh-cli)" ON)
 option(IRMH_BUILD_GUI "Build the GUI IRMH executable (irmh)" ON)
+option(IRMH_STATIC_WINDOWS "Link MSVC runtime statically on Windows" OFF)
+
+if(MSVC AND IRMH_STATIC_WINDOWS)
+    set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+endif()
 
 if(NOT IRMH_BUILD_CLI AND NOT IRMH_BUILD_GUI)
     message(FATAL_ERROR "At least one of IRMH_BUILD_CLI or IRMH_BUILD_GUI must be enabled.")
@@ -107,6 +112,17 @@ target_link_libraries(irmh_core PUBLIC
         ${IRMH_JSON_TARGET}
 )
 
+if(WIN32)
+    target_compile_definitions(irmh_core PUBLIC
+            WIN32_LEAN_AND_MEAN
+            NOMINMAX
+            _CRT_SECURE_NO_WARNINGS
+    )
+    if(MSVC)
+        target_compile_options(irmh_core PUBLIC /utf-8)
+    endif()
+endif()
+
 # ==========================================
 # CLI-Only Executable (no IRMH_HAS_GUI, no Slint)
 # ==========================================
@@ -130,4 +146,18 @@ if(IRMH_BUILD_GUI)
             Slint::Slint
     )
     target_compile_definitions(irmh PRIVATE IRMH_HAS_GUI)
+
+    if(WIN32)
+        target_link_libraries(irmh PRIVATE shell32)
+        set_target_properties(irmh PROPERTIES WIN32_EXECUTABLE TRUE)
+        if(MSVC)
+            target_link_options(irmh PRIVATE /ENTRY:mainCRTStartup)
+        endif()
+        add_custom_command(TARGET irmh POST_BUILD
+                COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                $<TARGET_RUNTIME_DLLS:irmh>
+                $<TARGET_FILE_DIR:irmh>
+                COMMAND_EXPAND_LISTS
+        )
+    endif()
 endif()

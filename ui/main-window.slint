@@ -47,6 +47,7 @@ export component MainWindow inherits Window {
     in property <string> status-text: "Ready to launch.";
     in property <float> progress: -1;
     in property <bool> busy;
+    in property <bool> launching: true;
 
     // ---- Events to C++ ---------------------------------------------------
     callback play(int);
@@ -368,5 +369,69 @@ export component MainWindow inherits Window {
         height: 100%;
         data: root.prompt;
         answered(button, option) => { root.prompt-answered(button, option); }
+    }
+
+    // ---- Startup Splash (visible immediately while backend initializes) ----
+    Rectangle {
+        width: 100%;
+        height: 100%;
+        background: Theme.bg;
+        opacity: root.launching ? 1.0 : 0.0;
+        visible: self.opacity > 0.01;
+        animate opacity { duration: 180ms; easing: ease-out; }
+        TouchArea { }
+
+        VerticalLayout {
+            alignment: center;
+            spacing: 14px;
+            HorizontalLayout {
+                alignment: center;
+                Path {
+                    width: 44px;
+                    height: 44px;
+                    viewbox-width: 100;
+                    viewbox-height: 100;
+                    commands: "M 50 0 L 61 39 L 100 50 L 61 61 L 50 100 L 39 61 L 0 50 L 39 39 Z";
+                    fill: Theme.text;
+                }
+            }
+            Text {
+                text: "IRMH";
+                font-size: 40px;
+                font-weight: 800;
+                letter-spacing: 8px;
+                color: Theme.text;
+                horizontal-alignment: center;
+            }
+            Text {
+                text: "L A U N C H E R";
+                font-size: 13px;
+                font-weight: 300;
+                letter-spacing: 6px;
+                color: Theme.text-dim;
+                horizontal-alignment: center;
+            }
+            HorizontalLayout {
+                alignment: center;
+                padding-top: 8px;
+                Rectangle {
+                    width: 180px;
+                    height: 2px;
+                    background: Theme.line;
+                    Rectangle {
+                        width: 64px;
+                        height: 2px;
+                        background: Theme.light;
+                    }
+                }
+            }
+            Text {
+                text: "Starting...";
+                font-size: 12px;
+                letter-spacing: 2px;
+                color: Theme.text-faint;
+                horizontal-alignment: center;
+            }
+        }
     }
 }

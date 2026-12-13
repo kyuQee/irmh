@@ -4,6 +4,7 @@
 #include "gui/gui_controller.h"
 #endif
 
+#include <cctype>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -29,11 +30,63 @@ namespace
         return errorCode ? std::filesystem::path(argv0) : canonicalPath;
     }
 
+#ifdef _WIN32
+    std::vector<std::string> splitCommandLine(const std::string& line)
+    {
+        std::vector<std::string> args;
+        std::string current;
+        bool inQuotes = false;
+        for (char ch : line)
+        {
+            if (ch == '"')
+            {
+                inQuotes = !inQuotes;
+            }
+            else if (std::isspace(static_cast<unsigned char>(ch)) && !inQuotes)
+            {
+                if (!current.empty())
+                {
+                    args.push_back(std::move(current));
+                    current.clear();
+                }
+            }
+            else
+            {
+                current.push_back(ch);
+            }
+        }
+        if (!current.empty())
+            args.push_back(std::move(current));
+        return args;
+    }
+
+    int runWindowsInteractiveRepl()
+    {
+        irmh::Application app;
+        std::cout << "\033[1;34m::\033[0m \033[1mEntered IRMH Launcher environment\033[0m "
+                     "(type \033[1mhelp\033[0m for commands, \033[1mquit\033[0m to leave)\n";
+        std::string line;
+        while (true)
+        {
+            std::cout << "\033[1;34m(irmh)\033[0m > " << std::flush;
+            if (!std::getline(std::cin, line))
+                break;
+            auto args = splitCommandLine(line);
+            if (args.empty())
+                continue;
+            if (args[0] == "quit" || args[0] == "exit")
+                break;
+            app.runCommand(args);
+        }
+        return 0;
+    }
+#endif
+
     int startInteractiveShellSession(const std::filesystem::path& irmhExecutablePath)
     {
 #ifdef _WIN32
-        std::cerr << "Interactive subshell mode is currently supported on Linux/macOS.\n";
-        return 1;
+        (void)irmhExecutablePath;
+        return runWindowsInteractiveRepl();
 #else
         std::filesystem::path sessionDir =
             std::filesystem::current_path() / "irmh_data" / "cache" / "shell_env";

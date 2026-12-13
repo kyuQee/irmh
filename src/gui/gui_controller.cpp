@@ -360,24 +360,37 @@ namespace irmh
     GuiController::GuiController()
         : _ui(MainWindow::create())
     {
+        _ui->set_launching(true);
         _workerThread = std::thread(&GuiController::workerLoop, this);
-        setupBackendHooks();
         bindUiCallbacks();
-        populateInitialNews();
-        refreshSettingsAndAccount();
-        refreshInstancesAndMods();
     }
 
     GuiController::~GuiController()
     {
         Console::setLogListener(nullptr);
-        _app.downloads().setBatchProgressCallback(nullptr);
         shutdownWorker();
+        if (_app)
+            _app->downloads().setBatchProgressCallback(nullptr);
     }
 
     int GuiController::run()
     {
         _ui->show();
+        slint::ComponentWeakHandle<MainWindow> weakUi(_ui);
+        enqueueTask([this, weakUi]() {
+            _app = std::make_unique<Application>();
+            setupBackendHooks();
+            _ready.store(true, std::memory_order_release);
+            slint::invoke_from_event_loop([this, weakUi]() {
+                if (auto ui = weakUi.lock())
+                {
+                    populateInitialNews();
+                    refreshSettingsAndAccount();
+                    refreshInstancesAndMods();
+                    (*ui)->set_launching(false);
+                }
+            });
+        });
         slint::run_event_loop(slint::EventLoopMode::RunUntilQuit);
         return 0;
     }
@@ -492,7 +505,7 @@ namespace irmh
             });
         });
 
-        _app.downloads().setBatchProgressCallback(
+        _app->downloads().setBatchProgressCallback(
             [weakUi](const std::string& batchLabel, std::size_t completed, std::size_t total) {
                 float ratio = (total > 0)
                     ? static_cast<float>(completed) / static_cast<float>(total)
@@ -605,7 +618,7 @@ namespace irmh
 
         callbacks.onGameStarted = [this, weakUi](std::uint32_t instanceId) {
             _runningInstanceId.store(instanceId);
-            bool shouldHide = _app.settings().hideTerminalOnLaunch;
+            bool shouldHide = _app->settings().hideTerminalOnLaunch;
             slint::invoke_from_event_loop([this, weakUi, shouldHide]() {
                 if (auto ui = weakUi.lock())
                 {
@@ -618,7 +631,7 @@ namespace irmh
             });
         };
 
-        _app.setInteractionCallbacks(std::move(callbacks));
+        _app->setInteractionCallbacks(std::move(callbacks));
     }
 
     void GuiController::bindUiCallbacks()
@@ -739,7 +752,7 @@ namespace irmh
             }
 
             enqueueTask([this, weakUi, cleanName, cleanMc, cleanLoader, cleanLoaderVer]() {
-                std::uint32_t newId = _app.createInstance(cleanName, cleanMc, cleanLoader, cleanLoaderVer);
+                std::uint32_t newId = _app->createInstance(cleanName, cleanMc, cleanLoader, cleanLoaderVer);
                 slint::invoke_from_event_loop([this, weakUi, newId]() {
                     if (auto ui = weakUi.lock())
                     {
@@ -773,7 +786,7 @@ namespace irmh
             }
 
             enqueueTask([this, weakUi, cleanPath, cleanName]() {
-                auto newId = _app.importModpack(std::filesystem::path(cleanPath), cleanName);
+                auto newId = _app->importModpack(std::filesystem::path(cleanPath), cleanName);
                 slint::invoke_from_event_loop([this, weakUi, newId]() {
                     if (auto ui = weakUi.lock())
                     {
@@ -802,7 +815,7 @@ namespace irmh
             }
 
             enqueueTask([this, weakUi, targetId]() {
-                bool deleted = _app.deleteInstance(targetId);
+                bool deleted = _app->deleteInstance(targetId);
                 slint::invoke_from_event_loop([this, weakUi, deleted]() {
                     if (auto ui = weakUi.lock())
                     {
@@ -828,7 +841,7 @@ namespace irmh
             }
 
             enqueueTask([this, weakUi, targetId]() {
-                bool ok = _app.launchInstance(targetId);
+                bool ok = _app->launchInstance(targetId);
                 _runningInstanceId.store(0);
 
                 slint::invoke_from_event_loop([this, weakUi, ok]() {
@@ -849,14 +862,14 @@ namespace irmh
         _ui->on_toggle_mod([this](int instanceId, slint::SharedString fileName, bool enabled) {
             if (instanceId <= 0)
                 return;
-            _app.toggleInstanceMod(static_cast<std::uint32_t>(instanceId), std::string(fileName), enabled);
+            _app->toggleInstanceMod(static_cast<std::uint32_t>(instanceId), std::string(fileName), enabled);
             refreshInstancesAndMods(static_cast<std::uint32_t>(instanceId));
         });
 
         _ui->on_remove_mod([this](int instanceId, slint::SharedString fileName) {
             if (instanceId <= 0)
                 return;
-            _app.removeInstanceMod(static_cast<std::uint32_t>(instanceId), std::string(fileName));
+            _app->removeInstanceMod(static_cast<std::uint32_t>(instanceId), std::string(fileName));
             refreshInstancesAndMods(static_cast<std::uint32_t>(instanceId));
         });
 
@@ -872,7 +885,7 @@ namespace irmh
             }
 
             enqueueTask([this, weakUi, targetId]() {
-                _app.checkInstanceMods(targetId);
+                _app->checkInstanceMods(targetId);
                 slint::invoke_from_event_loop([this, weakUi, targetId]() {
                     if (auto ui = weakUi.lock())
                     {
@@ -897,7 +910,7 @@ namespace irmh
             }
 
             enqueueTask([this, weakUi, targetId]() {
-                _app.updateInstanceMods(targetId);
+                _app->updateInstanceMods(targetId);
                 slint::invoke_from_event_loop([this, weakUi, targetId]() {
                     if (auto ui = weakUi.lock())
                     {
@@ -927,7 +940,7 @@ namespace irmh
             }
 
             enqueueTask([this, weakUi, cleanQuery, cleanType]() {
-                auto hits = _app.modrinth().searchProjects(cleanQuery, cleanType, 15);
+                auto hits = _app->modrinth().searchProjects(cleanQuery, cleanType, 15);
                 slint::invoke_from_event_loop([this, weakUi, hits]() {
                     _lastSearchHits = hits;
                     if (auto ui = weakUi.lock())
@@ -973,7 +986,7 @@ namespace irmh
             }
 
             enqueueTask([this, weakUi, selectedHit, instanceId]() {
-                bool ok = _app.installModrinthProject(selectedHit, instanceId);
+                bool ok = _app->installModrinthProject(selectedHit, instanceId);
                 slint::invoke_from_event_loop([this, weakUi, ok, instanceId]() {
                     if (auto ui = weakUi.lock())
                     {
@@ -990,7 +1003,7 @@ namespace irmh
         _ui->on_open_instance_folder([this](int id) {
             if (id <= 0)
                 return;
-            auto instance = _app.instances().getInstanceById(static_cast<std::uint32_t>(id));
+            auto instance = _app->instances().getInstanceById(static_cast<std::uint32_t>(id));
             if (instance.has_value())
                 openPathInDesktop(instance->gameDirectory);
         });
@@ -1000,7 +1013,7 @@ namespace irmh
         });
 
         _ui->on_save_settings([this, weakUi](LauncherSettings s) {
-            GlobalLauncherSettings updated = _app.settings();
+            GlobalLauncherSettings updated = _app->settings();
             updated.defaultPlayerName = trimWhitespace(std::string(s.default_player_name));
             if (updated.defaultPlayerName.empty())
                 updated.defaultPlayerName = "Player";
@@ -1010,7 +1023,7 @@ namespace irmh
             updated.useColorOutput = s.use_color_output;
             updated.hideTerminalOnLaunch = s.hide_on_launch;
 
-            _app.saveSettings(updated);
+            _app->saveSettings(updated);
             refreshSettingsAndAccount();
             if (auto ui = weakUi.lock())
                 (*ui)->set_status_text("Settings saved.");
@@ -1078,7 +1091,9 @@ namespace irmh
 
     void GuiController::refreshInstancesAndMods(std::optional<std::uint32_t> selectId)
     {
-        auto allInstances = _app.instances().listInstances();
+        if (!_ready.load(std::memory_order_acquire) || !_app)
+            return;
+        auto allInstances = _app->instances().listInstances();
         std::uint32_t runningId = _runningInstanceId.load();
 
         std::vector<InstanceItem> slintInstances;
@@ -1114,7 +1129,7 @@ namespace irmh
         _ui->set_active_instance(activeItem);
         _ui->set_has_active_instance(true);
 
-        auto modEntries = _app.listInstanceMods(selectedIt->id);
+        auto modEntries = _app->listInstanceMods(selectedIt->id);
         std::vector<ModItem> slintMods;
         slintMods.reserve(modEntries.size());
         for (const auto& m : modEntries)
@@ -1131,7 +1146,9 @@ namespace irmh
 
     void GuiController::refreshSettingsAndAccount()
     {
-        const auto& cfg = _app.settings();
+        if (!_ready.load(std::memory_order_acquire) || !_app)
+            return;
+        const auto& cfg = _app->settings();
 
         LauncherSettings slintSettings;
         slintSettings.default_player_name = cfg.defaultPlayerName;
