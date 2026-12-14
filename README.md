@@ -1,6 +1,6 @@
 # IRMH Launcher (I Really Miss Her Launcher)
 
-A Minecraft launcher with a GUI, an interactive CLI shell, Modrinth mod/modpack management, and Modrinth Shared Instances.
+A Minecraft launcher with a GUI, an interactive CLI shell, Modrinth mod/modpack management, and Modrinth Shared Instances (EXPERIMENTAL!).
 
 ## Download
 
@@ -69,6 +69,7 @@ cmake --build build -j
 
 ## Shared Instances
 
+!NOTE: This feature is experimental. Please create an issue here in case of any problems.
 Requires a Modrinth Personal Access Token (`mrp_...`).
 
 - **GUI:** Set your token in **Settings → Modrinth Shared**, then use **Instances → Join** or the share controls inside an instance.
