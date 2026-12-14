@@ -10,7 +10,7 @@ If you don't want to build it yourself, just take one of these rolling releases,
 - **CLI:** [rolling-cli](https://github.com/kyuQee/irmh/releases/tag/rolling-cli)
 - **All releases:** [Releases](https://github.com/kyuQee/irmh/releases)
 
-Windows and Linux builds are both uploaded. Read the filename and download the one for your OS—the Windows build will not run on Linux, and the Linux build will not run on Windows.
+Windows and Linux builds are both uploaded. Read the filename and download the one for your OS...
 
 **Windows:** Extract the archive and run `irmh.exe` (or `irmh-cli.exe`).
 
@@ -70,7 +70,7 @@ cmake --build build -j
 ## Shared Instances
 
 !NOTE: This feature is experimental. Please create an issue here in case of any problems.
-Requires a Modrinth Personal Access Token (`mrp_...`).
+Requires a Modrinth Personal Access Token (`mrp_...`). What's a PAT? google it.
 
 - **GUI:** Set your token in **Settings → Modrinth Shared**, then use **Instances → Join** or the share controls inside an instance.
 - **CLI:**
