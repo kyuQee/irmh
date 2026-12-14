@@ -27,6 +27,7 @@ endif()
 
 find_package(Threads REQUIRED)
 find_package(CURL REQUIRED)
+find_package(OpenSSL REQUIRED)
 find_package(nlohmann_json 3.12.0 QUIET)
 if(NOT nlohmann_json_FOUND)
     include(FetchContent)
@@ -96,6 +97,8 @@ add_library(irmh_core STATIC
         src/modpack/modrinth_client.cpp
         src/modpack/mrpack_installer.h
         src/modpack/mrpack_installer.cpp
+        src/modpack/shared_instance_client.h
+        src/modpack/shared_instance_client.cpp
         src/runtime/jre_provider.h
         src/runtime/mojang_jre_provider.h
         src/runtime/mojang_jre_provider.cpp
@@ -109,6 +112,7 @@ target_include_directories(irmh_core PUBLIC src)
 target_link_libraries(irmh_core PUBLIC
         Threads::Threads
         CURL::libcurl
+        OpenSSL::Crypto
         ${IRMH_JSON_TARGET}
 )
 

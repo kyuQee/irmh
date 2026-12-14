@@ -1,6 +1,6 @@
 import { Theme } from "theme.slint";
 import { InstanceItem, ModItem, NewsItem, ModrinthItem, LauncherSettings, PromptData } from "types.slint";
-import { Icon, Panel, SectionTitle, Btn, NavButton, WindowControls, PromptDialog, CreateInstanceDialog, EditInstanceDialog, ModrinthDialog, LoginDialog } from "components.slint";
+import { Icon, Panel, SectionTitle, Btn, NavButton, WindowControls, PromptDialog, CreateInstanceDialog, EditInstanceDialog, ModrinthDialog, LoginDialog, SharedLoginDialog, SharedInviteDialog } from "components.slint";
 import { HomePage } from "home-page.slint";
 import { InstancesPage } from "instances-page.slint";
 import { SettingsPage } from "settings-page.slint";
@@ -34,6 +34,7 @@ export component MainWindow inherits Window {
     in-out property <LauncherSettings> settings;
     in property <[string]> jre-vendors;
     in property <string> account-name;
+    in property <string> shared-account-name;
     in property <PromptData> prompt;
 
     // Modal state
@@ -52,6 +53,9 @@ export component MainWindow inherits Window {
     in property <bool> modrinth-searching: false;
     in property <[ModrinthItem]> modrinth-results;
     in-out property <bool> login-dialog-visible: false;
+    in-out property <bool> shared-login-dialog-visible: false;
+    in-out property <bool> shared-invite-dialog-visible: false;
+    in property <string> shared-invite-url: "";
 
     // Status bar & startup splash
     in property <string> status-text: "Ready to launch.";
@@ -67,6 +71,12 @@ export component MainWindow inherits Window {
     callback browse-mrpack();
     callback submit-create-instance(string, string, string, string);
     callback submit-import-modpack(string, string);
+    callback join-shared();
+    callback submit-join-shared(string);
+    callback share-create(int);
+    callback share-push(int);
+    callback share-invite(int);
+    callback share-sync(int);
     callback edit-instance(int);
     callback submit-edit-instance(int, string, string, string, string, string, int);
     callback remove-instance(int);
@@ -84,6 +94,10 @@ export component MainWindow inherits Window {
     callback open-login();
     callback submit-login(string, string, string);
     callback logout();
+    callback open-shared-login();
+    callback submit-shared-login(string);
+    callback shared-logout();
+    callback copy-text(string);
     callback prompt-answered(int, int);
     callback open-github();
     callback roll-splash();
@@ -188,6 +202,11 @@ export component MainWindow inherits Window {
             select(id) => { root.select-instance(id); }
             create => { root.create-instance(); }
             import-pack => { root.import-modpack(); }
+            join-shared => { root.join-shared(); }
+            share-create(id) => { root.share-create(id); }
+            share-push(id) => { root.share-push(id); }
+            share-invite(id) => { root.share-invite(id); }
+            share-sync(id) => { root.share-sync(id); }
             edit(id) => { root.edit-instance(id); }
             play(id) => { root.play(id); }
             open-modrinth => { root.open-modrinth(); }
@@ -206,11 +225,14 @@ export component MainWindow inherits Window {
             settings <=> root.settings;
             jre-vendors: root.jre-vendors;
             account-name: root.account-name;
+            shared-account-name: root.shared-account-name;
             busy: root.busy;
             save(s) => { root.save-settings(s); }
             set-offline-account(n) => { root.set-offline-account(n); }
             open-login => { root.open-login(); }
             logout => { root.logout(); }
+            open-shared-login => { root.open-shared-login(); }
+            shared-logout => { root.shared-logout(); }
         }
 
         Rectangle {
@@ -381,6 +403,7 @@ export component MainWindow inherits Window {
         browse-mrpack => { root.browse-mrpack(); }
         submit-create(n, mc, l, lv) => { root.submit-create-instance(n, mc, l, lv); }
         submit-import(p, cn) => { root.submit-import-modpack(p, cn); }
+        submit-join-shared(ref) => { root.submit-join-shared(ref); }
     }
 
     EditInstanceDialog {
@@ -415,6 +438,21 @@ export component MainWindow inherits Window {
         height: 100%;
         open <=> root.login-dialog-visible;
         submit(srv, em, pw) => { root.submit-login(srv, em, pw); }
+    }
+
+    SharedLoginDialog {
+        width: 100%;
+        height: 100%;
+        open <=> root.shared-login-dialog-visible;
+        submit(tok) => { root.submit-shared-login(tok); }
+    }
+
+    SharedInviteDialog {
+        width: 100%;
+        height: 100%;
+        open <=> root.shared-invite-dialog-visible;
+        invite-url: root.shared-invite-url;
+        copy-url(u) => { root.copy-text(u); }
     }
 
     PromptDialog {

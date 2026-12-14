@@ -6,12 +6,15 @@ export component SettingsPage inherits Rectangle {
     in-out property <LauncherSettings> settings;
     in property <[string]> jre-vendors;
     in property <string> account-name;      // "" when signed out
+    in property <string> shared-account-name;
     in property <bool> busy;
 
     callback save(LauncherSettings);
     callback set-offline-account(string);
     callback open-login();
     callback logout();
+    callback open-shared-login();
+    callback shared-logout();
 
     property <string> offline-name;
 
@@ -60,6 +63,17 @@ export component SettingsPage inherits Rectangle {
                                 accepted(t) => { root.set-offline-account(t); }
                             }
                             Btn { label: "Use name"; enabled: root.offline-name != ""; clicked => { root.set-offline-account(root.offline-name); } }
+                        }
+                    }
+
+                    SettingRow {
+                        title: root.shared-account-name == "" ? "Modrinth Shared: Not signed in" : "Modrinth Shared: " + root.shared-account-name;
+                        glyph: Theme.ic-share;
+                        hint: "Personal access token for creating, pushing, or joining shared instances.";
+                        HorizontalLayout {
+                            spacing: 8px;
+                            Btn { label: "Set token"; glyph: Theme.ic-link; solid: true; enabled: !root.busy; clicked => { root.open-shared-login(); } }
+                            Btn { label: "Sign out"; glyph: Theme.ic-logout; enabled: root.shared-account-name != "" && !root.busy; clicked => { root.shared-logout(); } }
                         }
                     }
 

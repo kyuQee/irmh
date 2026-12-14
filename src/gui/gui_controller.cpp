@@ -10,6 +10,7 @@
 #include "auth/account_manager.h"
 #include "cli/cli_handler.h"
 #include "generated_splashes.h"
+#include "modpack/shared_instance_client.h"
 #include "storage/storage_handler.h"
 
 #include <algorithm>
@@ -168,6 +169,31 @@ namespace
         return trimWhitespace(output);
     }
 
+    bool copyTextToClipboard(const std::string& text)
+    {
+#ifdef _WIN32
+        FILE* pipe = _popen("clip", "w");
+#elif defined(__APPLE__)
+        FILE* pipe = popen("pbcopy", "w");
+#else
+        FILE* pipe = popen(
+            "if command -v wl-copy >/dev/null 2>&1; then wl-copy; "
+            "elif command -v xclip >/dev/null 2>&1; then xclip -selection clipboard; "
+            "elif command -v xsel >/dev/null 2>&1; then xsel --clipboard --input; "
+            "else exit 1; fi",
+            "w"
+        );
+#endif
+        if (!pipe)
+            return false;
+        std::fwrite(text.data(), 1, text.size(), pipe);
+#ifdef _WIN32
+        return _pclose(pipe) == 0;
+#else
+        return pclose(pipe) == 0;
+#endif
+    }
+
     InstanceItem toSlintInstance(const irmh::InstanceConfig& cfg, std::uint32_t runningId)
     {
         InstanceItem item;
@@ -179,6 +205,9 @@ namespace
         item.player_name = cfg.playerName;
         item.max_memory_mb = cfg.maxMemoryMb;
         item.running = (runningId != 0 && cfg.id == runningId);
+        const auto shared = irmh::SharedInstanceClient::getAttachmentInfo(cfg);
+        item.shared_role = shared.role;
+        item.shared_version = shared.appliedVersion;
         return item;
     }
 }
@@ -665,6 +694,28 @@ namespace irmh
             if (btn == 1)
                 return {UpdateConflictAction::ForceLatest, 0};
             return {UpdateConflictAction::Skip, 0};
+        };
+
+        callbacks.promptConfirmJoinShared = [this](const std::string& instanceName) -> bool {
+            auto [btn, _] = askPrompt(
+                "Join Shared Instance",
+                "Shared instances are not reviewed by Modrinth. Only join packs from people you trust.",
+                {"Instance: " + instanceName},
+                false,
+                {"Join", "Cancel"}
+            );
+            return btn == 0;
+        };
+
+        callbacks.onSharedProgress = [weakUi](float progress, const std::string& status) {
+            slint::invoke_from_event_loop([weakUi, progress, status]() {
+                if (auto ui = weakUi.lock())
+                {
+                    (*ui)->set_progress(progress);
+                    if (!status.empty())
+                        (*ui)->set_status_text(slint::SharedString(status));
+                }
+            });
         };
 
         callbacks.onGameStarted = [this, weakUi](std::uint32_t instanceId) {
@@ -1213,6 +1264,216 @@ namespace irmh
             if (auto ui = weakUi.lock())
                 (*ui)->set_status_text("Signed out.");
         });
+
+        _ui->on_open_shared_login([weakUi]() {
+            if (auto ui = weakUi.lock())
+                (*ui)->set_shared_login_dialog_visible(true);
+        });
+
+        _ui->on_submit_shared_login([this, weakUi](slint::SharedString token) {
+            if (!_ready.load(std::memory_order_acquire) || !_app)
+                return;
+            std::string cleanToken = trimWhitespace(std::string(token));
+            if (cleanToken.empty())
+                return;
+            if (auto ui = weakUi.lock())
+            {
+                (*ui)->set_shared_login_dialog_visible(false);
+                (*ui)->set_busy(true);
+                (*ui)->set_status_text("Validating Modrinth token...");
+            }
+            enqueueTask([this, weakUi, cleanToken]() {
+                bool ok = _app->sharedLogin(cleanToken);
+                slint::invoke_from_event_loop([this, weakUi, ok]() {
+                    if (auto ui = weakUi.lock())
+                    {
+                        (*ui)->set_busy(false);
+                        refreshSettingsAndAccount();
+                        if (!ok)
+                            (*ui)->set_status_text("Modrinth token validation failed.");
+                    }
+                });
+            });
+        });
+
+        _ui->on_shared_logout([this, weakUi]() {
+            if (!_ready.load(std::memory_order_acquire) || !_app)
+                return;
+            _app->sharedLogout();
+            refreshSettingsAndAccount();
+            if (auto ui = weakUi.lock())
+                (*ui)->set_status_text("Signed out of Modrinth Shared Instances.");
+        });
+
+        _ui->on_join_shared([this, weakUi]() {
+            if (!_ready.load(std::memory_order_acquire) || !_app)
+                return;
+            if (auto ui = weakUi.lock())
+            {
+                if (!_app->sharedAccountInfo().signedIn)
+                {
+                    (*ui)->set_shared_login_dialog_visible(true);
+                    (*ui)->set_status_text("Sign in with a Modrinth token first to join a shared instance.");
+                    return;
+                }
+                (*ui)->set_create_dialog_mode(2);
+                (*ui)->set_create_dialog_visible(true);
+            }
+        });
+
+        _ui->on_submit_join_shared([this, weakUi](slint::SharedString inviteRef) {
+            if (!_ready.load(std::memory_order_acquire) || !_app)
+                return;
+            std::string cleanRef = trimWhitespace(std::string(inviteRef));
+            if (cleanRef.empty())
+                return;
+            if (auto ui = weakUi.lock())
+            {
+                (*ui)->set_create_dialog_visible(false);
+                (*ui)->set_busy(true);
+                (*ui)->set_status_text("Joining shared instance...");
+            }
+            enqueueTask([this, weakUi, cleanRef]() {
+                auto newId = _app->joinSharedInstance(cleanRef);
+                slint::invoke_from_event_loop([this, weakUi, newId]() {
+                    if (auto ui = weakUi.lock())
+                    {
+                        (*ui)->set_busy(false);
+                        (*ui)->set_progress(-1.0f);
+                        if (newId.has_value() && *newId != 0)
+                        {
+                            _selectedInstanceId.store(*newId);
+                            refreshInstancesAndMods(*newId);
+                            (*ui)->set_page(1);
+                        }
+                    }
+                });
+            });
+        });
+
+        _ui->on_share_create([this, weakUi](int id) {
+            if (id <= 0 || !_ready.load(std::memory_order_acquire) || !_app)
+                return;
+            if (!_app->sharedAccountInfo().signedIn)
+            {
+                if (auto ui = weakUi.lock())
+                {
+                    (*ui)->set_shared_login_dialog_visible(true);
+                    (*ui)->set_status_text("Sign in with a Modrinth token first to share an instance.");
+                }
+                return;
+            }
+            std::uint32_t targetId = static_cast<std::uint32_t>(id);
+            if (auto ui = weakUi.lock())
+            {
+                (*ui)->set_busy(true);
+                (*ui)->set_status_text("Creating and publishing shared instance...");
+            }
+            enqueueTask([this, weakUi, targetId]() {
+                _app->createSharedInstance(targetId);
+                slint::invoke_from_event_loop([this, weakUi, targetId]() {
+                    if (auto ui = weakUi.lock())
+                    {
+                        (*ui)->set_busy(false);
+                        (*ui)->set_progress(-1.0f);
+                        refreshInstancesAndMods(targetId);
+                    }
+                });
+            });
+        });
+
+        _ui->on_share_push([this, weakUi](int id) {
+            if (id <= 0 || !_ready.load(std::memory_order_acquire) || !_app)
+                return;
+            if (!_app->sharedAccountInfo().signedIn)
+            {
+                if (auto ui = weakUi.lock())
+                    (*ui)->set_shared_login_dialog_visible(true);
+                return;
+            }
+            std::uint32_t targetId = static_cast<std::uint32_t>(id);
+            if (auto ui = weakUi.lock())
+            {
+                (*ui)->set_busy(true);
+                (*ui)->set_status_text("Publishing shared instance update...");
+            }
+            enqueueTask([this, weakUi, targetId]() {
+                _app->pushSharedInstance(targetId);
+                slint::invoke_from_event_loop([this, weakUi, targetId]() {
+                    if (auto ui = weakUi.lock())
+                    {
+                        (*ui)->set_busy(false);
+                        (*ui)->set_progress(-1.0f);
+                        refreshInstancesAndMods(targetId);
+                    }
+                });
+            });
+        });
+
+        _ui->on_share_invite([this, weakUi](int id) {
+            if (id <= 0 || !_ready.load(std::memory_order_acquire) || !_app)
+                return;
+            if (!_app->sharedAccountInfo().signedIn)
+            {
+                if (auto ui = weakUi.lock())
+                    (*ui)->set_shared_login_dialog_visible(true);
+                return;
+            }
+            std::uint32_t targetId = static_cast<std::uint32_t>(id);
+            if (auto ui = weakUi.lock())
+            {
+                (*ui)->set_busy(true);
+                (*ui)->set_status_text("Creating shared invite link...");
+            }
+            enqueueTask([this, weakUi, targetId]() {
+                auto url = _app->createSharedInvite(targetId);
+                slint::invoke_from_event_loop([weakUi, url]() {
+                    if (auto ui = weakUi.lock())
+                    {
+                        (*ui)->set_busy(false);
+                        if (url.has_value())
+                        {
+                            (*ui)->set_shared_invite_url(slint::SharedString(*url));
+                            (*ui)->set_shared_invite_dialog_visible(true);
+                        }
+                    }
+                });
+            });
+        });
+
+        _ui->on_share_sync([this, weakUi](int id) {
+            if (id <= 0 || !_ready.load(std::memory_order_acquire) || !_app)
+                return;
+            if (!_app->sharedAccountInfo().signedIn)
+            {
+                if (auto ui = weakUi.lock())
+                    (*ui)->set_shared_login_dialog_visible(true);
+                return;
+            }
+            std::uint32_t targetId = static_cast<std::uint32_t>(id);
+            if (auto ui = weakUi.lock())
+            {
+                (*ui)->set_busy(true);
+                (*ui)->set_status_text("Syncing shared instance...");
+            }
+            enqueueTask([this, weakUi, targetId]() {
+                _app->syncSharedInstance(targetId);
+                slint::invoke_from_event_loop([this, weakUi, targetId]() {
+                    if (auto ui = weakUi.lock())
+                    {
+                        (*ui)->set_busy(false);
+                        (*ui)->set_progress(-1.0f);
+                        refreshInstancesAndMods(targetId);
+                    }
+                });
+            });
+        });
+
+        _ui->on_copy_text([weakUi](slint::SharedString text) {
+            bool ok = copyTextToClipboard(std::string(text));
+            if (auto ui = weakUi.lock())
+                (*ui)->set_status_text(ok ? "Copied invite link to clipboard." : "Could not access clipboard; copy the URL manually.");
+        });
     }
 
     void GuiController::refreshInstancesAndMods(std::optional<std::uint32_t> selectId)
@@ -1304,6 +1565,9 @@ namespace irmh
         {
             _ui->set_account_name("");
         }
+
+        const auto sharedAccount = _app->sharedAccountInfo();
+        _ui->set_shared_account_name(sharedAccount.signedIn ? slint::SharedString(sharedAccount.username) : slint::SharedString(""));
     }
 
     void GuiController::applyNewsToUi(const std::vector<NewsItem>& allItems)

@@ -41,6 +41,13 @@ component InstanceCard inherits Rectangle {
         HorizontalLayout {
             Text { text: root.item.name; font-size: 15.5px; font-weight: 600; color: Theme.text; horizontal-stretch: 1; overflow: elide; }
             if root.item.running : Text { text: "Running"; font-size: 12px; color: Theme.light; }
+            if !root.item.running && root.item.shared-role != "" : Text {
+                text: root.item.shared-role == "owner" ? "Owner" : "Shared";
+                font-size: 11px;
+                font-weight: 600;
+                color: Theme.text-dim;
+                vertical-alignment: center;
+            }
         }
         Text {
             text: root.item.loader + " " + root.item.loader-version + " on " + root.item.mc-version;
@@ -63,6 +70,11 @@ export component InstancesPage inherits Rectangle {
     callback select(int);
     callback create();
     callback import-pack();
+    callback join-shared();
+    callback share-create(int);
+    callback share-push(int);
+    callback share-invite(int);
+    callback share-sync(int);
     callback edit(int);
     callback play(int);
     callback open-modrinth();
@@ -84,12 +96,13 @@ export component InstancesPage inherits Rectangle {
         VerticalLayout {
             width: 340px;
             spacing: 14px;
+            Text { text: "Instances"; font-size: 24px; font-weight: 700; color: Theme.text; height: 34px; vertical-alignment: center; }
             HorizontalLayout {
                 height: 40px;
                 spacing: 8px;
-                Text { text: "Instances"; font-size: 24px; font-weight: 700; color: Theme.text; vertical-alignment: center; horizontal-stretch: 1; }
-                Btn { label: "Import"; glyph: Theme.ic-download; enabled: !root.busy; clicked => { root.import-pack(); } }
                 Btn { label: "New"; glyph: Theme.ic-add; solid: true; enabled: !root.busy; clicked => { root.create(); } }
+                Btn { label: "Import"; glyph: Theme.ic-download; enabled: !root.busy; clicked => { root.import-pack(); } }
+                Btn { label: "Join"; glyph: Theme.ic-link; enabled: !root.busy; clicked => { root.join-shared(); } }
             }
             if root.instances.length == 0 : Text {
                 text: "Nothing here yet. Create an instance or import a modpack.";
@@ -184,6 +197,43 @@ export component InstancesPage inherits Rectangle {
                                 root.confirm-remove = true;
                             }
                         }
+                    }
+                }
+
+                HorizontalLayout {
+                    height: 40px;
+                    spacing: 10px;
+                    if root.selected.shared-role == "" : Btn {
+                        label: "Share instance";
+                        glyph: Theme.ic-share;
+                        enabled: !root.busy && !root.selected.running;
+                        clicked => { root.share-create(root.selected.id); }
+                    }
+                    if root.selected.shared-role == "owner" : Btn {
+                        label: "Push update";
+                        glyph: Theme.ic-upload;
+                        enabled: !root.busy && !root.selected.running;
+                        clicked => { root.share-push(root.selected.id); }
+                    }
+                    if root.selected.shared-role == "owner" : Btn {
+                        label: "Invite link";
+                        glyph: Theme.ic-link;
+                        enabled: !root.busy;
+                        clicked => { root.share-invite(root.selected.id); }
+                    }
+                    if root.selected.shared-role == "member" : Btn {
+                        label: "Sync shared";
+                        glyph: Theme.ic-sync;
+                        enabled: !root.busy && !root.selected.running;
+                        clicked => { root.share-sync(root.selected.id); }
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                    if root.selected.shared-role != "" : Text {
+                        text: (root.selected.shared-role == "owner" ? "Shared Owner" : "Shared Member")
+                            + (root.selected.shared-version >= 0 ? "  \u{00b7}  v\{root.selected.shared-version}" : "");
+                        font-size: 12px;
+                        color: Theme.text-dim;
+                        vertical-alignment: center;
                     }
                 }
 

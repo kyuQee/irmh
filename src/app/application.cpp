@@ -101,6 +101,7 @@ namespace irmh
           _minecraft(_downloads),
           _mrpackInstaller(_downloads, _instances),
           _modrinthClient(_downloads),
+          _sharedInstances(_downloads),
           _jreProvider(std::make_unique<MojangJreProvider>(_downloads))
     {
         StorageHandler::setStoragePath(std::filesystem::current_path() / "irmh_data");
@@ -332,13 +333,23 @@ namespace irmh
         {
             std::string loaderDisplay =
                 ModLoaderHandler::loaderTypeToString(instance.loaderType) + " (" + instance.loaderVersion + ")";
+            const auto sharedInfo = SharedInstanceClient::getAttachmentInfo(instance);
+            std::string sharedBadge;
+            if (sharedInfo.isAttached())
+            {
+                sharedBadge = "  [shared:" + sharedInfo.role;
+                if (sharedInfo.appliedVersion >= 0)
+                    sharedBadge += " v" + std::to_string(sharedInfo.appliedVersion);
+                sharedBadge += "]";
+            }
             Console::plain(
-                "  #%-3u  %-22s  %-10s  %-18s  %d MB",
+                "  #%-3u  %-22s  %-10s  %-18s  %d MB%s",
                 instance.id,
                 instance.name.c_str(),
                 instance.minecraftVersion.c_str(),
                 loaderDisplay.c_str(),
-                instance.maxMemoryMb
+                instance.maxMemoryMb,
+                sharedBadge.c_str()
             );
         }
     }
@@ -370,6 +381,7 @@ namespace irmh
         Console::plain("  account [login <url> <email> | offline <user> | logout]  Manage auth account");
         Console::plain("  config [set <key> <value>]                    View or update global config");
         Console::plain("  compat <ver> <expr>                           Test a version constraint");
+        Console::plain("  shared <login|logout|status|join|create|push|invite|sync>  Modrinth shared instances");
         Console::plain("  help | quit                                   Show help or leave (irmh) shell");
     }
 
@@ -383,6 +395,13 @@ namespace irmh
         }
 
         Console::section("Preparing '%s' (#%u)", instance->name.c_str(), instance->id);
+
+        if (SharedInstanceClient::role(*instance) == "member")
+        {
+            Console::step("Checking for shared-instance updates...");
+            if (!_sharedInstances.sync(*instance, _instances))
+                Console::warn(TAG, "Shared instance sync failed; continuing with local files");
+        }
 
         auto resolvedVersion = _minecraft.installVersion(
             instance->minecraftVersion,
@@ -1023,6 +1042,79 @@ namespace irmh
             return ok ? 0 : 1;
         }
 
+        if (command == "shared")
+        {
+            if (args.size() < 2 || args[1] == "status")
+            {
+                auto info = sharedAccountInfo();
+                Console::section("Modrinth Shared Instances");
+                if (info.signedIn)
+                    Console::plain("  Account = %s (%s)", info.username.c_str(), info.userId.c_str());
+                else
+                    Console::plain("  Account = Not signed in");
+                Console::plain("  Usage: shared <login [token] | logout | status | join <url|id> | create <id|name> | push <id|name> | invite <id|name> | sync <id|name> | domains [add|remove <host>]>");
+                return 0;
+            }
+
+            const std::string& sub = args[1];
+            if (sub == "login")
+            {
+                std::string token;
+                if (args.size() >= 3)
+                    token = args[2];
+                else
+                {
+                    std::cout << "Modrinth Personal Access Token: ";
+                    token = readHiddenPassword();
+                }
+                return sharedLogin(token) ? 0 : 1;
+            }
+            if (sub == "logout")
+                return sharedLogout() ? 0 : 1;
+            if (sub == "domains")
+            {
+                if (args.size() >= 4 && args[2] == "add")
+                    return SharedInstanceClient::addCustomTrustedDomain(args[3]) ? 0 : 1;
+                if (args.size() >= 4 && (args[2] == "remove" || args[2] == "rm"))
+                    return SharedInstanceClient::removeCustomTrustedDomain(args[3]) ? 0 : 1;
+                Console::section("Whitelisted Shared-Instance Domains");
+                for (const auto& d : SharedInstanceClient::listTrustedDomains())
+                    Console::plain("  - %s", d.c_str());
+                Console::plain("  Extra file: %s", (StorageHandler::getStoragePath() / "shared_trusted_domains.txt").string().c_str());
+                return 0;
+            }
+            if (sub == "join")
+            {
+                if (args.size() < 3)
+                {
+                    Console::error(TAG, "Usage: shared join <modrinth_share_url_or_id>");
+                    return 1;
+                }
+                return joinSharedInstance(args[2]).has_value() ? 0 : 1;
+            }
+            if (sub == "create" || sub == "push" || sub == "invite" || sub == "sync")
+            {
+                if (args.size() < 3)
+                {
+                    Console::error(TAG, "Usage: shared %s <id|name>", sub.c_str());
+                    return 1;
+                }
+                auto instance = resolveInstanceTarget(_instances, args[2]);
+                if (!instance.has_value())
+                {
+                    Console::error(TAG, "Instance '%s' not found", args[2].c_str());
+                    return 1;
+                }
+                if (sub == "create") return createSharedInstance(instance->id) ? 0 : 1;
+                if (sub == "push")   return pushSharedInstance(instance->id) ? 0 : 1;
+                if (sub == "invite") return createSharedInvite(instance->id).has_value() ? 0 : 1;
+                return syncSharedInstance(instance->id) ? 0 : 1;
+            }
+
+            Console::error(TAG, "Unknown shared subcommand '%s'", sub.c_str());
+            return 1;
+        }
+
         Console::error(TAG, "Unknown command: '%s' (type 'help')", command.c_str());
         return 1;
     }
@@ -1207,5 +1299,76 @@ namespace irmh
 
         ModCompatChecker::verifyAndResolveInstanceMods(*instance, _callbacks.promptModCompatAction);
         return true;
+    }
+
+    bool Application::sharedLogin(const std::string& token)
+    {
+        return _sharedInstances.login(token);
+    }
+
+    bool Application::sharedLogout()
+    {
+        return _sharedInstances.logout();
+    }
+
+    SharedAccountInfo Application::sharedAccountInfo() const
+    {
+        return SharedInstanceClient::getAccountInfo();
+    }
+
+    std::optional<std::uint32_t> Application::joinSharedInstance(const std::string& inviteReference)
+    {
+        return _sharedInstances.join(
+            inviteReference,
+            _instances,
+            _globalSettings.defaultPlayerName,
+            _globalSettings.defaultMaxMemoryMb,
+            _callbacks.promptConfirmJoinShared,
+            _callbacks.onSharedProgress
+        );
+    }
+
+    bool Application::createSharedInstance(std::uint32_t instanceId)
+    {
+        auto instance = _instances.getInstanceById(instanceId);
+        if (!instance.has_value())
+        {
+            Console::error(TAG, "Instance #%u not found", instanceId);
+            return false;
+        }
+        return _sharedInstances.create(*instance, _callbacks.onSharedProgress);
+    }
+
+    bool Application::pushSharedInstance(std::uint32_t instanceId)
+    {
+        auto instance = _instances.getInstanceById(instanceId);
+        if (!instance.has_value())
+        {
+            Console::error(TAG, "Instance #%u not found", instanceId);
+            return false;
+        }
+        return _sharedInstances.push(*instance, _callbacks.onSharedProgress);
+    }
+
+    std::optional<std::string> Application::createSharedInvite(std::uint32_t instanceId)
+    {
+        auto instance = _instances.getInstanceById(instanceId);
+        if (!instance.has_value())
+        {
+            Console::error(TAG, "Instance #%u not found", instanceId);
+            return std::nullopt;
+        }
+        return _sharedInstances.invite(*instance);
+    }
+
+    bool Application::syncSharedInstance(std::uint32_t instanceId)
+    {
+        auto instance = _instances.getInstanceById(instanceId);
+        if (!instance.has_value())
+        {
+            Console::error(TAG, "Instance #%u not found", instanceId);
+            return false;
+        }
+        return _sharedInstances.sync(*instance, _instances, _callbacks.onSharedProgress);
     }
 }

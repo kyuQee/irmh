@@ -9,6 +9,7 @@
 #include "modpack/mod_updater.h"
 #include "modpack/modrinth_client.h"
 #include "modpack/mrpack_installer.h"
+#include "modpack/shared_instance_client.h"
 #include "runtime/jre_provider.h"
 
 #include <cstdint>
@@ -38,6 +39,8 @@ namespace irmh
             ModCompatPromptCallback promptModCompatAction;
             ConfirmUpdatePlanCallback promptConfirmUpdatePlan;
             ResolveUpdateConflictCallback promptUpdateConflict;
+            ConfirmJoinSharedCallback promptConfirmJoinShared;
+            SharedProgressCallback onSharedProgress;
             std::function<void(std::uint32_t instanceId)> onGameStarted;
             bool isGuiMode = false;
         };
@@ -59,6 +62,7 @@ namespace irmh
         const InstanceManager& instances() const { return _instances; }
         ModrinthClient& modrinth() { return _modrinthClient; }
         MrpackInstaller& mrpackInstaller() { return _mrpackInstaller; }
+        SharedInstanceClient& sharedInstances() { return _sharedInstances; }
 
         int runCommand(const std::vector<std::string>& args);
 
@@ -92,6 +96,15 @@ namespace irmh
         bool updateInstanceMods(std::uint32_t instanceId, const std::string& targetMcVersion = "");
         bool installModrinthProject(const ModrinthSearchHit& project, std::uint32_t instanceId);
 
+        bool sharedLogin(const std::string& token);
+        bool sharedLogout();
+        SharedAccountInfo sharedAccountInfo() const;
+        std::optional<std::uint32_t> joinSharedInstance(const std::string& inviteReference);
+        bool createSharedInstance(std::uint32_t instanceId);
+        bool pushSharedInstance(std::uint32_t instanceId);
+        std::optional<std::string> createSharedInvite(std::uint32_t instanceId);
+        bool syncSharedInstance(std::uint32_t instanceId);
+
         bool manageInstanceMods(std::uint32_t instanceId, const std::vector<std::string>& subArgs);
         void searchModrinthInteractive(const std::string& query, const std::string& projectTypeFilter = "");
         void listInstances() const;
@@ -105,6 +118,7 @@ namespace irmh
         MinecraftManager _minecraft;
         MrpackInstaller _mrpackInstaller;
         ModrinthClient _modrinthClient;
+        SharedInstanceClient _sharedInstances;
         std::unique_ptr<JreProvider> _jreProvider;
         InteractionCallbacks _callbacks;
     };

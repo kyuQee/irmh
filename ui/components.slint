@@ -506,19 +506,21 @@ export component PromptDialog inherits Rectangle {
 // Modal for creating a new instance or importing a .mrpack modpack.
 export component CreateInstanceDialog inherits Rectangle {
     in-out property <bool> open;
-    in-out property <int> mode: 0; // 0 = New Instance, 1 = Import .mrpack
+    in-out property <int> mode: 0; // 0 = New Instance, 1 = Import .mrpack, 2 = Join Shared
     in-out property <string> mrpack-path;
 
     callback close();
     callback browse-mrpack();
     callback submit-create(string, string, string, string);
     callback submit-import(string, string);
+    callback submit-join-shared(string);
 
     property <string> inst-name: "";
     property <string> mc-version: "1.20.1";
     property <string> loader: "fabric";
     property <string> loader-version: "latest";
     property <string> custom-pack-name: "";
+    property <string> share-invite: "";
 
     visible: root.open;
     background: #000000c0;
@@ -541,6 +543,7 @@ export component CreateInstanceDialog inherits Rectangle {
                 spacing: 8px;
                 Chip { label: "New Instance"; selected: root.mode == 0; clicked => { root.mode = 0; } }
                 Chip { label: "Import .mrpack"; selected: root.mode == 1; clicked => { root.mode = 1; } }
+                Chip { label: "Join Shared"; selected: root.mode == 2; clicked => { root.mode = 2; } }
             }
 
             if root.mode == 0 : VerticalLayout {
@@ -589,6 +592,27 @@ export component CreateInstanceDialog inherits Rectangle {
                 Field { placeholder: "Leave blank to use pack name"; text <=> root.custom-pack-name; }
             }
 
+            if root.mode == 2 : VerticalLayout {
+                spacing: 12px;
+                Text { text: "Modrinth Share URL or Invite ID"; font-size: 13px; color: Theme.text-dim; }
+                Field {
+                    placeholder: "https://modrinth.com/share/...";
+                    text <=> root.share-invite;
+                    accepted(t) => {
+                        if (t != "") {
+                            root.submit-join-shared(t);
+                            root.share-invite = "";
+                        }
+                    }
+                }
+                Text {
+                    text: "Requires a Modrinth token configured in Settings. Shared instances auto-sync when launched.";
+                    font-size: 12px;
+                    color: Theme.text-dim;
+                    wrap: word-wrap;
+                }
+            }
+
             HorizontalLayout {
                 alignment: end;
                 spacing: 10px;
@@ -612,6 +636,16 @@ export component CreateInstanceDialog inherits Rectangle {
                         root.submit-import(root.mrpack-path, root.custom-pack-name);
                         root.mrpack-path = "";
                         root.custom-pack-name = "";
+                    }
+                }
+                if root.mode == 2 : Btn {
+                    label: "Join";
+                    glyph: Theme.ic-link;
+                    solid: true;
+                    enabled: root.share-invite != "";
+                    clicked => {
+                        root.submit-join-shared(root.share-invite);
+                        root.share-invite = "";
                     }
                 }
                 Btn {
@@ -935,6 +969,147 @@ export component LoginDialog inherits Rectangle {
                         root.password = "";
                         root.open = false;
                     }
+                }
+            }
+        }
+    }
+}
+
+
+// Modal for signing in to Modrinth Shared Instances with a Personal Access Token.
+export component SharedLoginDialog inherits Rectangle {
+    in-out property <bool> open;
+    callback submit(string);
+
+    property <string> token: "";
+
+    visible: root.open;
+    background: #000000c0;
+    TouchArea { }
+
+    Panel {
+        width: min(540px, root.width - 48px);
+        height: body.preferred-height;
+        x: (root.width - self.width) / 2;
+        y: (root.height - self.height) / 2;
+        fill-color: #151619f2;
+        stroke-color: Theme.line-strong;
+        cut: 20px;
+
+        body := VerticalLayout {
+            padding: 30px;
+            spacing: 12px;
+
+            Text { text: "Modrinth Shared Instances"; font-size: 20px; font-weight: 700; color: Theme.text; }
+            Text {
+                text: "Paste a Modrinth Personal Access Token (mrp_...) to create, push, or join shared instances.";
+                font-size: 13px;
+                color: Theme.text-dim;
+                wrap: word-wrap;
+            }
+
+            Text { text: "Personal Access Token"; font-size: 13px; color: Theme.text-dim; }
+            Field {
+                placeholder: "mrp_...";
+                password: true;
+                text <=> root.token;
+                accepted(t) => {
+                    if (t != "") {
+                        root.submit(t);
+                        root.token = "";
+                    }
+                }
+            }
+
+            HorizontalLayout {
+                alignment: end;
+                spacing: 10px;
+                padding-top: 8px;
+                Btn {
+                    label: "Save token";
+                    glyph: Theme.ic-check;
+                    solid: true;
+                    enabled: root.token != "";
+                    clicked => {
+                        root.submit(root.token);
+                        root.token = "";
+                    }
+                }
+                Btn {
+                    label: "Cancel";
+                    clicked => {
+                        root.token = "";
+                        root.open = false;
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Modal displaying a generated Modrinth Shared Instance invite URL.
+export component SharedInviteDialog inherits Rectangle {
+    in-out property <bool> open;
+    in property <string> invite-url;
+    callback copy-url(string);
+
+    visible: root.open;
+    background: #000000c0;
+    TouchArea { }
+
+    Panel {
+        width: min(540px, root.width - 48px);
+        height: body.preferred-height;
+        x: (root.width - self.width) / 2;
+        y: (root.height - self.height) / 2;
+        fill-color: #151619f2;
+        stroke-color: Theme.line-strong;
+        cut: 20px;
+
+        body := VerticalLayout {
+            padding: 30px;
+            spacing: 14px;
+
+            Text { text: "Shared Instance Invite"; font-size: 20px; font-weight: 700; color: Theme.text; }
+            Text {
+                text: "Send this link to friends you trust. It expires in 7 days (unlimited uses).";
+                font-size: 13px;
+                color: Theme.text-dim;
+                wrap: word-wrap;
+            }
+
+            Rectangle {
+                height: 42px;
+                background: #ffffff0a;
+                border-width: 1px;
+                border-color: Theme.line-strong;
+                TextInput {
+                    x: 12px;
+                    width: parent.width - 24px;
+                    height: parent.height;
+                    text: root.invite-url;
+                    read-only: true;
+                    single-line: true;
+                    font-size: 13.5px;
+                    color: Theme.text;
+                    vertical-alignment: center;
+                }
+            }
+
+            HorizontalLayout {
+                alignment: end;
+                spacing: 10px;
+                padding-top: 4px;
+                Btn {
+                    label: "Copy link";
+                    glyph: Theme.ic-copy;
+                    solid: true;
+                    enabled: root.invite-url != "";
+                    clicked => { root.copy-url(root.invite-url); }
+                }
+                Btn {
+                    label: "Close";
+                    clicked => { root.open = false; }
                 }
             }
         }

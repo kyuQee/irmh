@@ -120,6 +120,7 @@ namespace
         rcFile << "account() { \"$IRMH_BIN\" account \"$@\"; }\n";
         rcFile << "config()  { \"$IRMH_BIN\" config \"$@\"; }\n";
         rcFile << "compat()  { \"$IRMH_BIN\" compat \"$@\"; }\n";
+        rcFile << "shared()  { \"$IRMH_BIN\" shared \"$@\"; }\n";
         rcFile << "help()    { \"$IRMH_BIN\" help \"$@\"; }\n";
         rcFile << "quit()    { exit 0; }\n\n";
 
