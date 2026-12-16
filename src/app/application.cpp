@@ -18,6 +18,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <iostream>
 #include <sstream>
 
@@ -376,13 +377,117 @@ namespace irmh
         Console::plain("  mods <id|name> [list|disable|remove|enable <mod>]  Manage installed mods");
         Console::plain("  check <id|name>                               Check mod dependencies/conflicts & resolve");
         Console::plain("  update <id|name> [target_mc_ver]              Graph-solve, auto-install deps & update/migrate");
-        Console::plain("  launch <id|name>                              Install & launch an instance");
+        Console::plain("  repair <id|name> [--quick]                    Verify & repair game/JRE files (keeps saves & settings)");
+        Console::plain("  launch <id|name>                              Verify integrity, install & launch an instance");
         Console::plain("  delete <id|name>                              Delete an instance (reuses lowest ID)");
         Console::plain("  account [login <url> <email> | offline <user> | logout]  Manage auth account");
         Console::plain("  config [set <key> <value>]                    View or update global config");
         Console::plain("  compat <ver> <expr>                           Test a version constraint");
         Console::plain("  shared <login|logout|status|join|create|push|invite|sync>  Modrinth shared instances");
         Console::plain("  help | quit                                   Show help or leave (irmh) shell");
+    }
+
+    RepairResult Application::repairInstance(
+        std::uint32_t instanceId,
+        bool fullHashCheck,
+        const RepairProgressCallback& progressCallback)
+    {
+        RepairResult result;
+        auto instance = _instances.getInstanceById(instanceId);
+        if (!instance.has_value())
+        {
+            result.errorMessage = "Instance #" + std::to_string(instanceId) + " not found";
+            Console::error(TAG, "%s", result.errorMessage.c_str());
+            return result;
+        }
+
+        const auto startTime = std::chrono::steady_clock::now();
+        const IntegrityMode mode = fullHashCheck ? IntegrityMode::FULL : IntegrityMode::FAST;
+
+        Console::section(
+            "Repairing '%s' (#%u) [%s integrity check]",
+            instance->name.c_str(),
+            instance->id,
+            fullHashCheck ? "full SHA-1" : "quick"
+        );
+        Console::info(TAG, "User saves, settings, configs, and mods in %s will NOT be modified.",
+                      instance->gameDirectory.string().c_str());
+
+        if (progressCallback)
+            progressCallback(0.05f, "Verifying client, libraries, and assets...");
+
+        auto resolvedVersion = _minecraft.installVersion(
+            instance->minecraftVersion,
+            instance->loaderType,
+            instance->loaderVersion,
+            mode,
+            &result.gameFiles
+        );
+
+        if (!resolvedVersion.has_value())
+        {
+            result.errorMessage = "Failed to verify/repair Minecraft " + instance->minecraftVersion;
+            Console::error(TAG, "%s", result.errorMessage.c_str());
+            return result;
+        }
+
+        if (progressCallback)
+            progressCallback(0.65f, "Verifying Java runtime (" + resolvedVersion->javaRuntimeComponent + ")...");
+
+        auto javaExecutable = _jreProvider->ensureRuntimeInstalled(
+            resolvedVersion->javaRuntimeComponent,
+            mode,
+            &result.runtimeFiles
+        );
+
+        if (!javaExecutable.has_value())
+        {
+            result.errorMessage = "Failed to verify/repair JRE: " + resolvedVersion->javaRuntimeComponent;
+            Console::error(TAG, "%s", result.errorMessage.c_str());
+            return result;
+        }
+
+        const auto elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now() - startTime
+        ).count();
+
+        result.success = (result.totalFailed() == 0);
+
+        if (progressCallback)
+            progressCallback(1.0f, result.success ? "Repair complete" : "Repair finished with errors");
+
+        if (result.totalRepaired() == 0 && result.totalFailed() == 0)
+        {
+            Console::success(
+                "All %zu files verified intact in %.2fs (no repairs needed).",
+                result.totalChecked(),
+                static_cast<double>(elapsedMs) / 1000.0
+            );
+        }
+        else if (result.success)
+        {
+            Console::success(
+                "Repaired %zu file(s) (%zu missing, %zu corrupted) out of %zu checked in %.2fs. User data untouched.",
+                result.totalRepaired(),
+                result.totalMissing(),
+                result.totalCorrupted(),
+                result.totalChecked(),
+                static_cast<double>(elapsedMs) / 1000.0
+            );
+        }
+        else
+        {
+            result.errorMessage = "Some files failed to redownload during repair";
+            Console::error(
+                TAG,
+                "Repair completed with %zu failed file(s) (%zu repaired / %zu checked).",
+                result.totalFailed(),
+                result.totalRepaired(),
+                result.totalChecked()
+            );
+        }
+
+        return result;
     }
 
     bool Application::launchInstance(std::uint32_t instanceId)
@@ -403,10 +508,13 @@ namespace irmh
                 Console::warn(TAG, "Shared instance sync failed; continuing with local files");
         }
 
+        IntegrityReport gameIntegrity;
         auto resolvedVersion = _minecraft.installVersion(
             instance->minecraftVersion,
             instance->loaderType,
-            instance->loaderVersion
+            instance->loaderVersion,
+            IntegrityMode::FAST,
+            &gameIntegrity
         );
 
         if (!resolvedVersion.has_value())
@@ -415,11 +523,26 @@ namespace irmh
             return false;
         }
 
-        auto javaExecutable = _jreProvider->ensureRuntimeInstalled(resolvedVersion->javaRuntimeComponent);
+        IntegrityReport jreIntegrity;
+        auto javaExecutable = _jreProvider->ensureRuntimeInstalled(
+            resolvedVersion->javaRuntimeComponent,
+            IntegrityMode::FAST,
+            &jreIntegrity
+        );
         if (!javaExecutable.has_value())
         {
             Console::error(TAG, "Failed to acquire JRE: %s", resolvedVersion->javaRuntimeComponent.c_str());
             return false;
+        }
+
+        const std::size_t corruptedBeforeLaunch =
+            gameIntegrity.corruptedCount + jreIntegrity.corruptedCount;
+        if (corruptedBeforeLaunch > 0)
+        {
+            Console::success(
+                "Pre-launch integrity check auto-repaired %zu corrupted file(s).",
+                corruptedBeforeLaunch
+            );
         }
 
         LaunchAccount account;
@@ -907,6 +1030,29 @@ namespace irmh
                 }
             }
             return updated ? 0 : 1;
+        }
+
+        if (command == "repair")
+        {
+            if (args.size() < 2)
+            {
+                Console::error(TAG, "Usage: repair <id|name> [--quick]");
+                return 1;
+            }
+            auto instance = resolveInstanceTarget(_instances, args[1]);
+            if (!instance.has_value())
+            {
+                Console::error(TAG, "Instance '%s' not found", args[1].c_str());
+                return 1;
+            }
+            bool fullHashCheck = true;
+            for (std::size_t i = 2; i < args.size(); ++i)
+            {
+                if (args[i] == "--quick" || args[i] == "-q")
+                    fullHashCheck = false;
+            }
+            auto res = repairInstance(instance->id, fullHashCheck);
+            return res.success ? 0 : 1;
         }
 
         if (command == "launch")

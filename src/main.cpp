@@ -115,6 +115,7 @@ namespace
         rcFile << "mods()    { \"$IRMH_BIN\" mods \"$@\"; }\n";
         rcFile << "check()   { \"$IRMH_BIN\" check \"$@\"; }\n";
         rcFile << "update()  { \"$IRMH_BIN\" update \"$@\"; }\n";
+        rcFile << "repair()  { \"$IRMH_BIN\" repair \"$@\"; }\n";
         rcFile << "launch()  { \"$IRMH_BIN\" launch \"$@\"; }\n";
         rcFile << "delete()  { \"$IRMH_BIN\" delete \"$@\"; }\n";
         rcFile << "account() { \"$IRMH_BIN\" account \"$@\"; }\n";

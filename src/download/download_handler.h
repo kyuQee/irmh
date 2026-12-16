@@ -5,6 +5,7 @@
 
 #include <condition_variable>
 #include <cstddef>
+#include <cstdint>
 #include <deque>
 #include <functional>
 #include <memory>
@@ -17,11 +18,40 @@
 
 namespace irmh
 {
+    enum class IntegrityMode
+    {
+        NONE, // Legacy: existence + size > 0 only
+        FAST, // Pre-launch: existence + expectedSize + ZIP/JAR structure check
+        FULL  // Repair: parallel SHA-1 + expectedSize + ZIP/JAR structure check
+    };
+
+    struct IntegrityReport
+    {
+        std::size_t checkedCount = 0;
+        std::size_t validCount = 0;
+        std::size_t missingCount = 0;
+        std::size_t corruptedCount = 0;
+        std::size_t repairedCount = 0;
+        std::size_t failedCount = 0;
+
+        void merge(const IntegrityReport& other)
+        {
+            checkedCount += other.checkedCount;
+            validCount += other.validCount;
+            missingCount += other.missingCount;
+            corruptedCount += other.corruptedCount;
+            repairedCount += other.repairedCount;
+            failedCount += other.failedCount;
+        }
+    };
+
     struct DownloadRequest
     {
         std::string url;
         std::filesystem::path destination;
         bool overwriteExisting = false;
+        std::string expectedSha1;
+        std::uintmax_t expectedSize = 0;
     };
 
     class DownloadHandler
@@ -48,14 +78,20 @@ namespace irmh
 
         bool downloadBatchAndWait(
             const std::vector<DownloadRequest>& requests,
-            const std::string& batchLabel
+            const std::string& batchLabel,
+            IntegrityMode integrityMode = IntegrityMode::NONE,
+            IntegrityReport* outReport = nullptr
         );
 
         std::optional<nlohmann::json> fetchJson(
             const std::string& url,
             const std::filesystem::path& cacheDestination,
-            bool forceRefresh = false
+            bool forceRefresh = false,
+            const std::string& expectedSha1 = ""
         );
+
+        static std::optional<std::string> computeFileSha1(const std::filesystem::path& path);
+        static bool isValidZipArchive(const std::filesystem::path& path);
 
         void shutdown();
 

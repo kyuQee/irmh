@@ -30,6 +30,23 @@ namespace irmh
         std::uintmax_t sizeBytes = 0;
     };
 
+    struct RepairResult
+    {
+        bool success = false;
+        IntegrityReport gameFiles;
+        IntegrityReport runtimeFiles;
+        std::string errorMessage;
+
+        std::size_t totalChecked() const { return gameFiles.checkedCount + runtimeFiles.checkedCount; }
+        std::size_t totalValid() const { return gameFiles.validCount + runtimeFiles.validCount; }
+        std::size_t totalMissing() const { return gameFiles.missingCount + runtimeFiles.missingCount; }
+        std::size_t totalCorrupted() const { return gameFiles.corruptedCount + runtimeFiles.corruptedCount; }
+        std::size_t totalRepaired() const { return gameFiles.repairedCount + runtimeFiles.repairedCount; }
+        std::size_t totalFailed() const { return gameFiles.failedCount + runtimeFiles.failedCount; }
+    };
+
+    using RepairProgressCallback = std::function<void(float progress, const std::string& status)>;
+
     class Application
     {
     public:
@@ -88,6 +105,11 @@ namespace irmh
         );
         bool deleteInstance(std::uint32_t instanceId);
         bool launchInstance(std::uint32_t instanceId);
+        RepairResult repairInstance(
+            std::uint32_t instanceId,
+            bool fullHashCheck = true,
+            const RepairProgressCallback& progressCallback = nullptr
+        );
 
         std::vector<InstanceModEntry> listInstanceMods(std::uint32_t instanceId) const;
         bool toggleInstanceMod(std::uint32_t instanceId, const std::string& modDisplayName, bool enable);

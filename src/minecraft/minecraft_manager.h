@@ -30,7 +30,9 @@ namespace irmh
         std::optional<ResolvedMinecraftVersion> installVersion(
             const std::string& minecraftVersion,
             ModLoaderType loaderType,
-            const std::string& loaderVersion
+            const std::string& loaderVersion,
+            IntegrityMode integrityMode = IntegrityMode::FAST,
+            IntegrityReport* outReport = nullptr
         );
 
     private:

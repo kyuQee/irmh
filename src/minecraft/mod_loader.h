@@ -38,7 +38,9 @@ namespace irmh
         std::optional<LoaderProfile> resolveLoaderProfile(
             ModLoaderType loaderType,
             const std::string& minecraftVersion,
-            const std::string& loaderVersion
+            const std::string& loaderVersion,
+            IntegrityMode integrityMode = IntegrityMode::NONE,
+            IntegrityReport* outReport = nullptr
         );
 
     private:
@@ -50,12 +52,15 @@ namespace irmh
             const std::string& metaBaseUrl,
             const std::string& minecraftVersion,
             const std::string& loaderVersion,
-            const std::string& cachePrefix
+            const std::string& cachePrefix,
+            bool forceRefreshMetadata
         );
 
         std::optional<LoaderProfile> resolveForge(
             const std::string& minecraftVersion,
-            const std::string& forgeVersion
+            const std::string& forgeVersion,
+            IntegrityMode integrityMode,
+            IntegrityReport* outReport
         );
     };
 }

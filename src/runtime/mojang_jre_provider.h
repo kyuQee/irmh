@@ -14,7 +14,9 @@ namespace irmh
         std::string getVendorName() const override { return "Mojang"; }
 
         std::optional<std::filesystem::path> ensureRuntimeInstalled(
-            const std::string& runtimeComponentName
+            const std::string& runtimeComponentName,
+            IntegrityMode integrityMode = IntegrityMode::FAST,
+            IntegrityReport* outReport = nullptr
         ) override;
 
     private:

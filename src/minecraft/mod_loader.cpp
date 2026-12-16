@@ -4,6 +4,7 @@
 #include "storage/storage_handler.h"
 
 #include <algorithm>
+#include <cstdint>
 #include <sstream>
 
 namespace
@@ -55,8 +56,12 @@ namespace irmh
     std::optional<LoaderProfile> ModLoaderHandler::resolveLoaderProfile(
         ModLoaderType loaderType,
         const std::string& minecraftVersion,
-        const std::string& loaderVersion)
+        const std::string& loaderVersion,
+        IntegrityMode integrityMode,
+        IntegrityReport* outReport)
     {
+        const bool forceRefresh = (integrityMode == IntegrityMode::FULL);
+
         if (loaderType == ModLoaderType::VANILLA)
             return LoaderProfile{};
 
@@ -66,7 +71,8 @@ namespace irmh
                 "https://meta.fabricmc.net/v2/versions/loader",
                 minecraftVersion,
                 loaderVersion,
-                "fabric"
+                "fabric",
+                forceRefresh
             );
         }
 
@@ -76,12 +82,13 @@ namespace irmh
                 "https://meta.quiltmc.org/v3/versions/loader",
                 minecraftVersion,
                 loaderVersion,
-                "quilt"
+                "quilt",
+                forceRefresh
             );
         }
 
         if (loaderType == ModLoaderType::FORGE)
-            return resolveForge(minecraftVersion, loaderVersion);
+            return resolveForge(minecraftVersion, loaderVersion, integrityMode, outReport);
 
         return std::nullopt;
     }
@@ -90,7 +97,8 @@ namespace irmh
         const std::string& metaBaseUrl,
         const std::string& minecraftVersion,
         const std::string& loaderVersion,
-        const std::string& cachePrefix)
+        const std::string& cachePrefix,
+        bool forceRefreshMetadata)
     {
         std::string resolvedLoaderVersion = loaderVersion;
 
@@ -98,7 +106,8 @@ namespace irmh
         {
             auto loaderListJson = _downloadHandler.fetchJson(
                 metaBaseUrl + "/" + minecraftVersion,
-                StorageHandler::getCachePath() / (cachePrefix + "_loaders_" + minecraftVersion + ".json")
+                StorageHandler::getCachePath() / (cachePrefix + "_loaders_" + minecraftVersion + ".json"),
+                forceRefreshMetadata
             );
 
             if (!loaderListJson.has_value() || !loaderListJson->is_array() || loaderListJson->empty())
@@ -115,7 +124,8 @@ namespace irmh
 
         auto profileJson = _downloadHandler.fetchJson(
             profileUrl,
-            StorageHandler::getCachePath() / (cachePrefix + "_profile_" + minecraftVersion + "_" + resolvedLoaderVersion + ".json")
+            StorageHandler::getCachePath() / (cachePrefix + "_profile_" + minecraftVersion + "_" + resolvedLoaderVersion + ".json"),
+            forceRefreshMetadata
         );
 
         if (!profileJson.has_value())
@@ -136,7 +146,14 @@ namespace irmh
                 std::string relativePath = mavenCoordinateToRelativePath(name);
                 std::filesystem::path destination = StorageHandler::getLibrariesPath() / relativePath;
 
-                profile.libraryDownloads.push_back({baseUrl + relativePath, destination, false});
+                DownloadRequest req;
+                req.url = baseUrl + relativePath;
+                req.destination = destination;
+                req.overwriteExisting = false;
+                req.expectedSha1 = lib.value("sha1", "");
+                req.expectedSize = lib.value<std::uintmax_t>("size", 0);
+
+                profile.libraryDownloads.push_back(std::move(req));
                 profile.libraryPaths.push_back(destination);
             }
         }
@@ -146,7 +163,9 @@ namespace irmh
 
     std::optional<LoaderProfile> ModLoaderHandler::resolveForge(
         const std::string& minecraftVersion,
-        const std::string& forgeVersion)
+        const std::string& forgeVersion,
+        IntegrityMode integrityMode,
+        IntegrityReport* outReport)
     {
         std::string fullVersion = minecraftVersion + "-" + forgeVersion;
         std::string installerUrl =
@@ -158,7 +177,9 @@ namespace irmh
 
         bool downloaded = _downloadHandler.downloadBatchAndWait(
             {{installerUrl, installerPath, false}},
-            "ForgeInstaller:" + fullVersion
+            "ForgeInstaller:" + fullVersion,
+            integrityMode,
+            outReport
         );
 
         if (!downloaded)

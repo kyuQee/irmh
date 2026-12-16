@@ -3,6 +3,8 @@
 #include "cli/cli_handler.h"
 #include "storage/storage_handler.h"
 
+#include <cstdint>
+
 namespace
 {
     constexpr const char* TAG = "MojangJreProvider";
@@ -33,7 +35,9 @@ namespace irmh
     }
 
     std::optional<std::filesystem::path> MojangJreProvider::ensureRuntimeInstalled(
-        const std::string& runtimeComponentName)
+        const std::string& runtimeComponentName,
+        IntegrityMode integrityMode,
+        IntegrityReport* outReport)
     {
         std::filesystem::path runtimeInstallDir =
             StorageHandler::getRuntimePath() / "mojang" / runtimeComponentName;
@@ -44,19 +48,30 @@ namespace irmh
         std::filesystem::path javaExecutable = runtimeInstallDir / "bin" / "java";
 #endif
 
-        if (std::filesystem::exists(javaExecutable))
+        if (integrityMode == IntegrityMode::NONE && std::filesystem::exists(javaExecutable))
         {
             Console::info(TAG, "Using cached JRE: %s", javaExecutable.string().c_str());
             return javaExecutable;
         }
 
+        const bool forceRefresh = (integrityMode == IntegrityMode::FULL);
+
         auto allRuntimesJson = _downloadHandler.fetchJson(
             MOJANG_RUNTIME_MANIFEST_URL,
-            StorageHandler::getCachePath() / "mojang_runtimes.json"
+            StorageHandler::getCachePath() / "mojang_runtimes.json",
+            forceRefresh
         );
 
         if (!allRuntimesJson.has_value())
+        {
+            // Offline fallback in FAST mode if executable is already present
+            if (integrityMode == IntegrityMode::FAST && std::filesystem::exists(javaExecutable))
+            {
+                Console::warn(TAG, "Could not fetch JRE manifest; using existing JRE: %s", javaExecutable.string().c_str());
+                return javaExecutable;
+            }
             return std::nullopt;
+        }
 
         std::string platformKey = detectMojangPlatformKey();
 
@@ -69,12 +84,15 @@ namespace irmh
             return std::nullopt;
         }
 
-        std::string componentManifestUrl =
-            (*allRuntimesJson)[platformKey][runtimeComponentName][0]["manifest"]["url"].get<std::string>();
+        const auto& manifestEntry = (*allRuntimesJson)[platformKey][runtimeComponentName][0]["manifest"];
+        std::string componentManifestUrl = manifestEntry["url"].get<std::string>();
+        std::string componentManifestSha1 = manifestEntry.value("sha1", "");
 
         auto componentManifest = _downloadHandler.fetchJson(
             componentManifestUrl,
-            StorageHandler::getCachePath() / ("jre_" + runtimeComponentName + ".json")
+            StorageHandler::getCachePath() / ("jre_" + runtimeComponentName + ".json"),
+            false,
+            integrityMode == IntegrityMode::FULL ? componentManifestSha1 : ""
         );
 
         if (!componentManifest.has_value() || !componentManifest->contains("files"))
@@ -95,17 +113,28 @@ namespace irmh
             }
             else if (entryType == "file" && fileInfo.contains("downloads") && fileInfo["downloads"].contains("raw"))
             {
-                std::string fileUrl = fileInfo["downloads"]["raw"]["url"].get<std::string>();
-                downloadRequests.push_back({fileUrl, targetPath, false});
+                const auto& rawInfo = fileInfo["downloads"]["raw"];
+                DownloadRequest req;
+                req.url = rawInfo["url"].get<std::string>();
+                req.destination = targetPath;
+                req.overwriteExisting = false;
+                req.expectedSha1 = rawInfo.value("sha1", "");
+                req.expectedSize = rawInfo.value<std::uintmax_t>("size", 0);
+
+                downloadRequests.push_back(std::move(req));
 
                 if (fileInfo.value("executable", false))
                     executableFiles.push_back(targetPath);
             }
         }
 
-        if (!_downloadHandler.downloadBatchAndWait(downloadRequests, "JRE:" + runtimeComponentName))
+        if (!_downloadHandler.downloadBatchAndWait(
+                downloadRequests,
+                "JRE:" + runtimeComponentName,
+                integrityMode,
+                outReport))
         {
-            Console::error(TAG, "Failed to download JRE component: %s", runtimeComponentName.c_str());
+            Console::error(TAG, "Failed to verify/download JRE component: %s", runtimeComponentName.c_str());
             return std::nullopt;
         }
 
